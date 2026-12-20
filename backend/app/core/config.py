@@ -315,13 +315,14 @@ class Settings(BaseSettings):
     )
     price_user_agent: str = Field(
         default=(
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/126.0 Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         ),
         validation_alias="PRICE_USER_AGENT",
         description=(
-            "User-Agent header the price feed clients (AMFI, mfapi, Yahoo) send. A browser "
-            "string, because some hosts refuse an unknown client (ADR-0022)."
+            "User-Agent header the price feed clients (AMFI, mfapi, Yahoo) send. A Windows "
+            "Chrome browser string: some hosts refuse unknown clients, and Yahoo's ATS edge "
+            "returns HTTP 429 for Linux X11 User-Agents (ADR-0022)."
         ),
     )
     price_refresh_overlap_days: int = Field(

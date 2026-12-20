@@ -217,3 +217,12 @@ def test_unknown_refresh_mode_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PRICE_REFRESH_MODE", "hourly")
     with pytest.raises(ValidationError):
         Settings(_env_file=None, cors_allowed_origins=_VALID_CORS)
+
+
+def test_price_user_agent_defaults_to_windows_chrome(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Yahoo's ATS edge throttles Linux X11 Chrome User-Agents with HTTP 429 on first request."""
+    monkeypatch.delenv("PRICE_USER_AGENT", raising=False)
+    ua = Settings(_env_file=None, cors_allowed_origins=_VALID_CORS).price_user_agent
+    assert "Windows NT 10.0; Win64; x64" in ua
+    assert "Chrome/" in ua
+    assert "X11; Linux" not in ua
