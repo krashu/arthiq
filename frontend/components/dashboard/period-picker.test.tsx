@@ -70,4 +70,21 @@ describe("PeriodPicker (components/dashboard/period-picker.tsx)", () => {
     const menu = await screen.findByRole("menu");
     expect(menu).toHaveAttribute("data-align", "end");
   });
+
+  it("forwards ariaLabel onto the group landmark and trigger aria-describedby without altering the button name", () => {
+    renderWithProviders(
+      <PeriodPicker
+        period={{ year: 2026 }}
+        availableYears={[2026, 2025]}
+        onChange={vi.fn()}
+        allowMonth={false}
+        ariaLabel="Tax year selector"
+      />,
+    );
+
+    const group = screen.getByRole("group", { name: "Tax year selector" });
+    expect(group).toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "2026" });
+    expect(trigger).toHaveAccessibleDescription("Tax year selector");
+  });
 });

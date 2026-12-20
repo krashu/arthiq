@@ -12,6 +12,7 @@
  * All financial amounts are wrapped with <Sensitive>.
  */
 
+import { useId } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
@@ -31,6 +32,7 @@ export function FriendsDuesCard({
   frontedCardUsagePaise,
   periodLabel,
 }: FriendsDuesCardProps = {}) {
+  const headingId = useId();
   const summaryQuery = useQuery({
     queryKey: ["friends", "summary"],
     queryFn: getPeerSummary,
@@ -51,22 +53,27 @@ export function FriendsDuesCard({
   }
 
   return (
-    <section className="rounded-lg border border-border bg-card">
-      <div className="flex h-10 items-center justify-between border-b border-border/40 px-4">
-        <div className="flex items-center gap-2">
-          <IconUsers className="size-3.5 text-muted-foreground" />
-          <Eyebrow as="h2">Friends &amp; Khata Dues</Eyebrow>
+    <section
+      aria-labelledby={headingId}
+      className="rounded-lg border border-border bg-card"
+    >
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border/40 px-3.5 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <IconUsers className="size-3.5 shrink-0 text-muted-foreground" />
+          <Eyebrow as="h2" id={headingId}>
+            Friends &amp; Khata Dues
+          </Eyebrow>
         </div>
         <Link
           href="/friends"
-          className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>Friends &amp; splits</span>
           <IconChevronRight className="size-3" />
         </Link>
       </div>
 
-      <div className="p-3.5">
+      <div className="p-3 sm:p-3.5">
         {summaryQuery.isError ? (
           <p className="text-[12.5px] text-neg">
             Couldn’t load Friends &amp; Khata dues.
@@ -74,15 +81,15 @@ export function FriendsDuesCard({
         ) : null}
 
         {hasDues ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 sm:gap-3">
             {/* Tile 1: To Collect (Receivable) */}
-            <div className="flex flex-col justify-between rounded-md border border-border/50 bg-background/50 p-3">
+            <div className="flex min-w-0 flex-col justify-between rounded-md border border-border/50 bg-background/50 p-2.5 sm:p-3">
               <div>
                 <span className="text-[10px] font-medium uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                   To Collect
                 </span>
                 <div
-                  className="mt-1.5 text-[17px] font-semibold leading-none tracking-[-0.02em] text-emerald-600 dark:text-emerald-400"
+                  className="mt-1.5 text-[15px] font-semibold leading-none tracking-[-0.02em] text-emerald-600 dark:text-emerald-400 sm:text-[17px]"
                   style={MONO}
                 >
                   <Sensitive>{formatINR(receivablePaise)}</Sensitive>
@@ -96,13 +103,13 @@ export function FriendsDuesCard({
             </div>
 
             {/* Tile 2: To Pay (Payable) */}
-            <div className="flex flex-col justify-between rounded-md border border-border/50 bg-background/50 p-3">
+            <div className="flex min-w-0 flex-col justify-between rounded-md border border-border/50 bg-background/50 p-2.5 sm:p-3">
               <div>
                 <span className="text-[10px] font-medium uppercase tracking-wider text-rose-600 dark:text-rose-400">
                   To Pay
                 </span>
                 <div
-                  className="mt-1.5 text-[17px] font-semibold leading-none tracking-[-0.02em] text-rose-600 dark:text-rose-400"
+                  className="mt-1.5 text-[15px] font-semibold leading-none tracking-[-0.02em] text-rose-600 dark:text-rose-400 sm:text-[17px]"
                   style={MONO}
                 >
                   <Sensitive>{formatINR(payablePaise)}</Sensitive>
@@ -121,8 +128,8 @@ export function FriendsDuesCard({
           <div
             className={
               hasDues || summaryQuery.isError
-                ? "mt-3 flex items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px]"
-                : "flex items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px]"
+                ? "mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px]"
+                : "flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px]"
             }
           >
             <span className="font-medium text-amber-800 dark:text-amber-300">

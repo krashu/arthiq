@@ -36,6 +36,7 @@ export function SidebarItem({
   return (
     <Link
       href={href}
+      aria-current={active ? "page" : undefined}
       className={cn(
         "group relative flex h-9 items-center gap-2.5 rounded-[4px] px-2 text-[12.5px] transition-colors duration-100",
         active

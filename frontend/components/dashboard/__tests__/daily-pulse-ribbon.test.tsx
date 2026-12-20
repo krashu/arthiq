@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 
 import { server } from "@/tests/mocks/server";
 import { buildTransaction } from "@/tests/helpers/factories";
-import { renderWithProviders, screen, within } from "@/tests/helpers/test-utils";
+import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import type { HoldingRead } from "@/lib/api/client";
 import { DailyPulseRibbon } from "../daily-pulse-ribbon";
 import { MacroWealthDeck } from "../macro-wealth-deck";
@@ -579,5 +579,44 @@ describe("DailyPulseRibbon & MacroWealthDeck (frontend/components/dashboard)", (
     expect(text).toContain("Axis ₹1.2L");
     expect(text).not.toContain("Cash ₹38k");
     expect(text.indexOf("HDFC ₹3.9L")).toBeLessThan(text.indexOf("Axis ₹1.2L"));
+  });
+
+  it("exposes spend progressbar semantics for over-baseline pacing and no-baseline month-elapsed fallback", async () => {
+    server.use(
+      http.get("*/api/v1/net-worth/summary", () => HttpResponse.json(mockSummary)),
+      http.get("*/api/v1/dashboards/period-totals", () =>
+        HttpResponse.json({
+          start: "2026-12-01",
+          end: "2026-12-31",
+          expense_paise: -9300000, // 150% of 62k baseline
+          income_paise: 15000000,
+          net_paise: 5700000,
+          excluded_income_paise: 0,
+          excluded_spend_paise: 0,
+        }),
+      ),
+    );
+
+    const { rerender } = renderWithProviders(
+      <DailyPulseRibbon overview={mockOverview} />,
+      { initialBalanceHidden: false },
+    );
+
+    const overBar = await screen.findByRole("progressbar", {
+      name: "Monthly spend vs baseline",
+    });
+    await waitFor(() => {
+      expect(overBar).toHaveAttribute("aria-valuenow", "100");
+    });
+    expect(overBar).toHaveAttribute("aria-valuemin", "0");
+    expect(overBar).toHaveAttribute("aria-valuemax", "100");
+    expect(overBar.getAttribute("aria-valuetext")).toContain("150% of monthly baseline");
+
+    rerender(<DailyPulseRibbon overview={{ ...mockOverview, monthly_baseline_paise: 0 }} />);
+
+    const elapsedBar = await screen.findByRole("progressbar", {
+      name: "Month elapsed",
+    });
+    expect(elapsedBar.getAttribute("aria-valuetext")).toMatch(/^\d+% of month elapsed$/);
   });
 });

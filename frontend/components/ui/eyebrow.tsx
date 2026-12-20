@@ -9,18 +9,21 @@ import type { ElementType, ReactNode } from "react";
  * visible label is also its accessible heading, without changing the styling
  * (Tailwind preflight makes headings inherit size/weight). Defaults to "span".
  *
- * NOTE: the overview's `GroupLabel` (10px, text-muted-foreground/80, 0.11em) is
+ * NOTE: the overview's `GroupLabel` (10px, text-muted-foreground, 0.11em) is
  * a deliberately distinct near-twin — it is NOT this and must stay separate.
  */
 export function Eyebrow({
   as: As = "span",
+  id,
   children,
 }: {
   as?: ElementType;
+  id?: string;
   children: ReactNode;
 }) {
   return (
     <As
+      id={id}
       className="text-[10.5px] font-medium uppercase text-muted-foreground"
       style={{ letterSpacing: "0.13em" }}
     >

@@ -12,7 +12,7 @@
  * - Sub-Tier Bar: Contextual controls (Total/Breakdown + Range for Net Worth; CY/FY + Year Picker for Waterfall)
  */
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import Link from "next/link";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -36,6 +36,7 @@ interface MacroWealthDeckProps {
 }
 
 export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
+  const headingId = useId();
   const [activeTab, setActiveTab] = useState<string>("trajectory");
   const [composition, setComposition] = useState<"total" | "breakdown">("total");
   const [range, setRange] = useState<TimelineRange>("1Y");
@@ -47,29 +48,32 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
 
   return (
     <section
-      aria-label="Macro Wealth Horizon"
+      aria-labelledby={headingId}
       className="overflow-hidden rounded-lg border border-border bg-card"
     >
+      <h2 id={headingId} className="sr-only">
+        Macro Wealth Horizon
+      </h2>
       <Tabs
         value={activeTab}
         onValueChange={setActiveTab}
         className="w-full gap-0"
       >
         {/* Tier 1: Primary Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
-          <TabsList className="h-8 bg-muted/50 p-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5 sm:gap-3 sm:px-4">
+          <TabsList className="h-auto min-h-8 max-w-full flex-wrap bg-muted/50 p-0.5 sm:h-8 sm:flex-nowrap">
             <TabsTrigger
               value="trajectory"
-              className="gap-1.5 px-3 py-1 text-[12px] font-medium data-[state=active]:bg-background data-[state=active]:text-foreground"
+              className="gap-1 px-2 py-1 text-[11px] font-medium data-[state=active]:bg-background data-[state=active]:text-foreground sm:gap-1.5 sm:px-3 sm:text-[12px]"
             >
-              <span>📈</span>
+              <span aria-hidden="true">📈</span>
               <span>Net Worth Trajectory</span>
             </TabsTrigger>
             <TabsTrigger
               value="waterfall"
-              className="gap-1.5 px-3 py-1 text-[12px] font-medium data-[state=active]:bg-background data-[state=active]:text-foreground"
+              className="gap-1 px-2 py-1 text-[11px] font-medium data-[state=active]:bg-background data-[state=active]:text-foreground sm:gap-1.5 sm:px-3 sm:text-[12px]"
             >
-              <span>🌊</span>
+              <span aria-hidden="true">🌊</span>
               <span>Cashflow Waterfall</span>
             </TabsTrigger>
           </TabsList>
@@ -83,16 +87,22 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
                 ? "Category spending"
                 : "Portfolio analytics"}
             </span>
-            <span className="text-[12px]">↗</span>
+            <span aria-hidden="true" className="text-[12px]">
+              ↗
+            </span>
           </Link>
         </div>
 
         {/* Tier 2: Sub-Tier Contextual Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/40 bg-muted/15 px-4 py-2 text-[11.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/40 bg-muted/15 px-3 py-2 text-[11.5px] sm:px-4">
           {activeTab === "trajectory" ? (
             <>
               {/* Left: View Composition Toggle (Total | Breakdown) */}
-              <div className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5">
+              <div
+                role="group"
+                aria-label="Chart composition"
+                className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
+              >
                 <Button
                   variant="ghost"
                   size="sm"
@@ -124,7 +134,11 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
               </div>
 
               {/* Right: Range Filter Pills */}
-              <div className="flex items-center gap-1">
+              <div
+                role="group"
+                aria-label="Time range"
+                className="flex flex-wrap items-center gap-1"
+              >
                 {RANGES.map((r) => (
                   <Button
                     key={r}
@@ -147,7 +161,11 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
           ) : (
             <>
               {/* Left: Scope Toggle (Calendar CY vs Fiscal FY) */}
-              <div className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5">
+              <div
+                role="group"
+                aria-label="Year type"
+                className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
+              >
                 <Button
                   variant="ghost"
                   size="sm"
@@ -186,6 +204,7 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
                   onChange={(p) => setSelectedYear(p.year)}
                   allowMonth={false}
                   align="end"
+                  ariaLabel="Cashflow waterfall year"
                   yearLabel={(y) => waterfallYearLabel(y, yearType)}
                 />
               </div>

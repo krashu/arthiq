@@ -68,7 +68,7 @@
   --popover: #ffffff;
   --popover-foreground: oklch(26% 0.012 240);
   --muted: oklch(97.2% 0.003 240);
-  --muted-foreground: oklch(54.5% 0.008 240);
+  --muted-foreground: oklch(46% 0.008 240);
   --border: oklch(91% 0.005 240);
   --input: oklch(94.5% 0.004 240);
   --primary: oklch(55% 0.16 265);
@@ -123,7 +123,7 @@
   --popover: oklch(22.5% 0.013 252);
   --popover-foreground: oklch(96% 0.004 240);
   --muted: oklch(26% 0.012 252);
-  --muted-foreground: oklch(64% 0.008 240);
+  --muted-foreground: oklch(71% 0.008 240);
   --border: oklch(31% 0.011 252);
   --input: oklch(27% 0.010 252);
   --primary: oklch(70% 0.15 265);

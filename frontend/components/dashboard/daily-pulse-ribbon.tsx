@@ -243,7 +243,9 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                   </span>
                   <span>Add an account</span>
                 </span>
-                <span className="text-[11px] text-primary">→</span>
+                <span aria-hidden="true" className="text-[11px] text-primary">
+                  →
+                </span>
               </Link>
             </li>
             <li>
@@ -264,7 +266,9 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                   </span>
                   <span>Import a statement</span>
                 </span>
-                <span className="text-[11px] text-muted-foreground">→</span>
+                <span aria-hidden="true" className="text-[11px] text-muted-foreground">
+                  →
+                </span>
               </Link>
             </li>
             <li>
@@ -285,7 +289,9 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                   </span>
                   <span>Add investments</span>
                 </span>
-                <span className="text-[11px] text-muted-foreground">→</span>
+                <span aria-hidden="true" className="text-[11px] text-muted-foreground">
+                  →
+                </span>
               </Link>
             </li>
           </ol>
@@ -294,11 +300,11 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
 
       <section
         aria-label="Daily Financial Pulse"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
         {/* ── Tile 1: Total Net Worth ── */}
         <div className="flex flex-col justify-between rounded-lg border border-border bg-card p-3.5 shadow-xs transition-shadow hover:shadow-sm">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Eyebrow as="h2">Total Net Worth</Eyebrow>
             <span
               className={cn(
@@ -312,7 +318,10 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
               }
             >
               {priceStatus?.running ? (
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"
+                />
               ) : null}
               {freshnessText}
             </span>
@@ -332,7 +341,7 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 </Sensitive>
               )}
             </div>
-            <div className="mt-1 flex items-center gap-2 text-[11px]">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
               {summaryQuery.isError ? (
                 <span className="text-neg">30d / 1y deltas unavailable</span>
               ) : (
@@ -349,7 +358,7 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                     </span>
                   ) : null}
                   {delta1yPct != null ? (
-                    <span className="text-muted-foreground/80">
+                    <span className="text-muted-foreground">
                       1y: {delta1yPct >= 0 ? "+" : ""}
                       {delta1yPct.toFixed(1)}%
                     </span>
@@ -392,7 +401,7 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
 
         {/* ── Tile 2: Liquid Working Capital (Bank + Cash) ── */}
         <div className="flex flex-col justify-between rounded-lg border border-border bg-card p-3.5 shadow-xs transition-shadow hover:shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Eyebrow as="h2">Working Capital</Eyebrow>
             <span className="text-[10.5px] font-medium text-cyan-600 dark:text-cyan-400">
               Bank + Cash
@@ -442,10 +451,10 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
           href="/spending"
           className="group flex flex-col justify-between rounded-lg border border-border bg-card p-3.5 shadow-xs transition-all hover:border-primary/40 hover:shadow-sm"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Eyebrow as="h2">Spend · {formatMonthYear(monthAnchor)}</Eyebrow>
             <span className="text-[10.5px] font-medium text-muted-foreground group-hover:text-primary">
-              Day {currentDay} of {daysInMonth} ↗
+              Day {currentDay} of {daysInMonth} <span aria-hidden="true">↗</span>
             </span>
           </div>
 
@@ -488,7 +497,32 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
           </div>
 
           <div className="border-t border-border/40 pt-2">
-            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              role="progressbar"
+              aria-label={
+                pctOfBaseline !== null
+                  ? "Monthly spend vs baseline"
+                  : "Month elapsed"
+              }
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={
+                pctOfBaseline !== null
+                  ? Math.min(100, Math.max(0, pctOfBaseline))
+                  : pctElapsed
+              }
+              aria-valuetext={
+                pctOfBaseline !== null
+                  ? `${pctOfBaseline}% of monthly baseline (${pctElapsed}% of month elapsed)`
+                  : `${pctElapsed}% of month elapsed`
+              }
+              title={
+                pctOfBaseline !== null
+                  ? `${pctOfBaseline}% of monthly baseline (${pctElapsed}% of month elapsed)`
+                  : `${pctElapsed}% of month elapsed`
+              }
+              className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            >
               <div
                 className={cn(
                   "h-full rounded-full transition-all duration-300",
@@ -505,11 +539,6 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                       : pctElapsed
                   }%`,
                 }}
-                title={
-                  pctOfBaseline !== null
-                    ? `${pctOfBaseline}% of monthly baseline (${pctElapsed}% of month elapsed)`
-                    : `${pctElapsed}% of month elapsed`
-                }
               />
               {pctOfBaseline !== null ? (
                 <span
@@ -524,7 +553,7 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
 
         {/* ── Tile 4: Action & Attention Hub ── */}
         <div className="flex flex-col justify-between rounded-lg border border-border bg-card p-3.5 shadow-xs transition-shadow hover:shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <Eyebrow as="h2">Actions &amp; Attention</Eyebrow>
             <span className="text-[10.5px] text-muted-foreground">Triage</span>
           </div>
@@ -540,10 +569,16 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11.5px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"
+                  />
                   {totalPending} import{totalPending === 1 ? "" : "s"} to review
                 </span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -555,10 +590,16 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                  />
                   Collect <Sensitive>{compactINR(peerReceivables)}</Sensitive>
                 </span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -570,10 +611,16 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11.5px] font-medium text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-rose-500"
+                  />
                   Pay <Sensitive>{compactINR(peerPayables)}</Sensitive>
                 </span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -589,11 +636,17 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11.5px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-amber-500"
+                  />
                   {unpricedCount} holding{unpricedCount === 1 ? "" : "s"} missing
                   NAV/FX
                 </span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -614,12 +667,18 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-border bg-muted/40 px-2 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-muted"
               >
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-muted-foreground"
+                  />
                   {uncategorizedCount}
                   {spendScanCapped ? "+" : ""} uncategorized txn
                   {uncategorizedCount === 1 && !spendScanCapped ? "" : "s"}
                 </span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -630,7 +689,10 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
                 className="group flex items-center justify-between rounded-md border border-border bg-muted/40 px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span>0 uncategorized in last 500 spends</span>
-                <span className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5">
+                <span
+                  aria-hidden="true"
+                  className="text-[11px] opacity-70 transition-transform group-hover:translate-x-0.5"
+                >
                   ↗
                 </span>
               </Link>
@@ -638,7 +700,10 @@ export function DailyPulseRibbon({ overview, isLoading }: DailyPulseRibbonProps)
 
             {!hasTriageItems && !hasTriageErrors && triageSettled ? (
               <div className="flex items-center gap-1.5 py-1 text-[11.5px] text-muted-foreground">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                />
                 All caught up · zero pending items
               </div>
             ) : null}

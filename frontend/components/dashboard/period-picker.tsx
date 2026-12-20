@@ -16,6 +16,7 @@
  * keeps the month. `yearLabel` overrides how a year is named: the /tax page passes
  * FY start years, year-only, and says "Tax year 2026-27".
  */
+import { useId } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,6 +49,7 @@ export function PeriodPicker({
   allowMonth = true,
   yearLabel = (y) => periodLabel({ year: y }),
   align = "start",
+  ariaLabel = "Period",
 }: {
   period: Period;
   availableYears: number[];
@@ -55,13 +57,22 @@ export function PeriodPicker({
   allowMonth?: boolean;
   yearLabel?: (year: number) => string;
   align?: "start" | "center" | "end";
+  ariaLabel?: string;
 }) {
   const year = period.year;
+  const labelId = useId();
   return (
-    <div className="flex items-center gap-2">
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className="flex items-center gap-2"
+    >
+      <span id={labelId} className="sr-only">
+        {ariaLabel}
+      </span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Pill active={true}>
+          <Pill active={true} aria-describedby={labelId}>
             {yearLabel(year)}
             <IconChevronDown className="size-3 opacity-70" />
           </Pill>
@@ -83,7 +94,7 @@ export function PeriodPicker({
       {allowMonth ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Pill active={period.mon != null}>
+            <Pill active={period.mon != null} aria-describedby={labelId}>
               {period.mon != null ? MONTH_NAMES[period.mon - 1] : "All months"}
               <IconChevronDown className="size-3 opacity-70" />
             </Pill>

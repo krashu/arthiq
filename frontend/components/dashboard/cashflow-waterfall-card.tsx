@@ -257,7 +257,7 @@ export function CashflowWaterfallCard({
   const dynamicHeight = Math.max(300, chartData.length * 36 + 48);
 
   const summaryStrip = (
-    <div className="flex flex-wrap items-baseline gap-4">
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
       <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
         <span className="text-muted-foreground font-normal">Income:</span>
         <Sensitive className="text-emerald-600 dark:text-emerald-400">
@@ -336,7 +336,7 @@ export function CashflowWaterfallCard({
                 href="/spending"
                 className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline"
               >
-                Category spending ↗
+                Category spending <span aria-hidden="true">↗</span>
               </Link>
             </div>
             <div className="mt-1">{summaryStrip}</div>
@@ -344,7 +344,11 @@ export function CashflowWaterfallCard({
 
           {/* Controls: Year Type + Year Picker in Standalone Mode */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center rounded-md border bg-muted/40 p-0.5">
+            <div
+              role="group"
+              aria-label="Year type"
+              className="flex items-center rounded-md border bg-muted/40 p-0.5"
+            >
               <Button
                 variant="ghost"
                 size="sm"
@@ -381,6 +385,7 @@ export function CashflowWaterfallCard({
               onChange={(p) => setEffectiveYear(p.year)}
               allowMonth={false}
               align="end"
+              ariaLabel="Cashflow waterfall year"
               yearLabel={(y) => waterfallYearLabel(y, effectiveYearType)}
             />
           </div>

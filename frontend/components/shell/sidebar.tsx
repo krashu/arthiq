@@ -26,36 +26,45 @@ export function Sidebar() {
   const pendingTotal = (pending ?? []).reduce((n, b) => n + b.pending_count, 0);
 
   return (
-    <aside className="fixed left-0 top-[64px] z-20 hidden h-[calc(100vh-64px)] w-[200px] flex-col gap-4 overflow-y-auto border-r border-border bg-background px-3 py-5 md:flex">
-      {NAV_GROUPS.map((group) => (
-        <div key={group.label}>
-          <div
-            className="px-2 pb-1.5 text-[10px] font-medium uppercase text-muted-foreground"
-            style={{ letterSpacing: "0.13em" }}
-          >
-            {group.label}
-          </div>
-          <nav className="flex flex-col gap-0.5">
-            {group.items.map((item) => (
-              <SidebarItem
-                key={item.href}
-                href={item.href}
-                label={item.label}
-                icon={item.icon}
-                badge={
-                  item.href === "/imports/review"
-                    ? pendingTotal > 0
-                      ? pendingTotal
-                      : undefined
-                    : item.badge
-                }
-                active={item.href === active}
-                disabled={item.disabled ?? false}
-              />
-            ))}
-          </nav>
-        </div>
-      ))}
+    <aside
+      aria-label="Sidebar"
+      className="fixed left-0 top-[64px] z-20 hidden h-[calc(100vh-64px)] w-[200px] flex-col overflow-y-auto border-r border-border bg-background px-3 py-5 md:flex"
+    >
+      <nav aria-label="Primary navigation" className="flex flex-col gap-4">
+        {NAV_GROUPS.map((group) => {
+          const groupId = `sidebar-group-${group.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+          return (
+            <div key={group.label} role="group" aria-labelledby={groupId}>
+              <div
+                id={groupId}
+                className="px-2 pb-1.5 text-[10px] font-medium uppercase text-muted-foreground"
+                style={{ letterSpacing: "0.13em" }}
+              >
+                {group.label}
+              </div>
+              <div className="flex flex-col gap-0.5">
+                {group.items.map((item) => (
+                  <SidebarItem
+                    key={item.href}
+                    href={item.href}
+                    label={item.label}
+                    icon={item.icon}
+                    badge={
+                      item.href === "/imports/review"
+                        ? pendingTotal > 0
+                          ? pendingTotal
+                          : undefined
+                        : item.badge
+                    }
+                    active={item.href === active}
+                    disabled={item.disabled ?? false}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
     </aside>
   );
 }

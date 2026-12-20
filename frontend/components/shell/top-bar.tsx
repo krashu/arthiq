@@ -237,16 +237,28 @@ export function TopBar() {
     <header className="fixed inset-x-0 top-0 z-40 flex h-16 items-stretch border-b border-border bg-background">
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <MobileNav />
-      <div className="flex w-[200px] items-center gap-2.5 pl-5 pr-7 md:pl-6">
+      <div className="flex shrink-0 items-center gap-2 pl-2 pr-2 md:w-[200px] md:gap-2.5 md:pl-6 md:pr-7">
         <LogoMark />
-        <span className="text-[14px] font-semibold tracking-[-0.012em] text-foreground">
+        <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.012em] text-foreground">
           fin
           <span className="font-normal text-muted-foreground">·</span>
           tracker
         </span>
       </div>
 
-      <div className="ml-auto flex items-center gap-2 pr-5">
+      <div className="ml-auto flex items-center gap-1.5 pr-3 md:gap-2 md:pr-5">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Search pages, accounts, categories"
+          title="Search"
+          className="md:hidden"
+        >
+          <IconSearch className="size-3.5" />
+        </Button>
+
         <Button
           type="button"
           variant="outline"

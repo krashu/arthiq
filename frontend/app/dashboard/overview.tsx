@@ -23,7 +23,7 @@
  * Rendered in flat, theme-aware surfaces (rounded-lg border bg-card).
  * All monetary amounts are wrapped in <Sensitive> for privacy masking.
  */
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -37,10 +37,12 @@ import {
   listTransactions,
   type AccountBalanceRow,
   type CategoryColor,
+  type CategoryRead,
   type HoldingRead,
   type PortfolioSummaryResponse,
   type TransactionRead,
 } from "@/lib/api/client";
+import { categoryLabel } from "@/lib/categories";
 import { formatDate, formatINR, formatMonthYear, formatPercent } from "@/lib/format";
 import { currentYear, periodLabel, periodParams, type Period } from "@/lib/period";
 import {
@@ -116,8 +118,8 @@ export function Overview() {
   );
 
   const allCategories = categoriesQuery.data ?? [];
-  const categoryColorById = new Map<number, CategoryColor | null>(
-    allCategories.map((c) => [c.id, c.display_color]),
+  const categoriesById = new Map<number, CategoryRead>(
+    allCategories.map((c) => [c.id, c]),
   );
 
   const holdings = holdingsQuery.data?.holdings ?? [];
@@ -137,71 +139,69 @@ export function Overview() {
       ? portfolioSummaryQuery.data.holdings_count
       : null;
 
-  if (overviewQuery.status === "error") {
-    return (
-      <p className="py-16 text-center text-[13px] text-neg">
-        Couldn’t load your overview — is the API running?
-      </p>
-    );
-  }
-
   return (
     <div className="flex flex-col gap-6">
       <h1 className="sr-only">Overview</h1>
 
-      {/* Tier 1: 5-Second Daily Financial Pulse Ribbon */}
-      <DailyPulseRibbon overview={data} isLoading={overviewQuery.isLoading} />
+      {overviewQuery.status === "error" ? (
+        <p className="py-16 text-center text-[13px] text-neg">
+          Couldn’t load your overview — is the API running?
+        </p>
+      ) : (
+        <>
+          {/* Tier 1: 5-Second Daily Financial Pulse Ribbon */}
+          <DailyPulseRibbon overview={data} isLoading={overviewQuery.isLoading} />
 
-      {/* Tier 2: Two-Column Operational Desk */}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)]">
-        {/* 1. Recent Activity & Cashflow Velocity (Mobile order #1, Desktop: Col 1) */}
-        <section aria-label="Recent Activity and Cashflow">
-          <RecentActivity
-            rows={recentQuery.data ?? []}
-            accountsById={accountsById}
-            categoryColorById={categoryColorById}
-            status={recentQuery.status}
-          />
-        </section>
+          {/* Tier 2: Two-Column Operational Desk */}
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)]">
+            {/* 1. Recent Activity & Cashflow Velocity (Mobile order #1, Desktop: Col 1) */}
+            <RecentActivity
+              rows={recentQuery.data ?? []}
+              accountsById={accountsById}
+              categoriesById={categoriesById}
+              status={recentQuery.status}
+            />
 
-        {/* 2. Right Rail: Liquidity, Khata & Portfolio (Mobile order #2, Desktop: Col 2) */}
-        <aside
-          aria-label="Accounts and holdings overview"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1"
-        >
-          <AccountsCard
-            accounts={data?.accounts ?? []}
-            ready={data !== undefined}
-            period={period}
-            availableYears={yearsQuery.years}
-            onPeriodChange={(p) => setPickedYear(p.year)}
-          />
-          <div className="flex flex-col gap-4">
-            <FriendsDuesCard
-              frontedCardUsagePaise={data?.fronted_card_usage_paise ?? 0}
-              periodLabel={periodLabel(period)}
-            />
-            <PortfolioCard
-              valuePaise={
-                portfolioSummaryQuery.data?.current_value_paise ??
-                data?.portfolio_value_paise ??
-                0
-              }
-              count={count}
-              tradePriced={tradePriced}
-              unvalued={unvalued}
-              holdings={holdings}
-              holdingsError={holdingsQuery.isError}
-              portfolioSummary={portfolioSummaryQuery.data}
-              portfolioSummaryError={portfolioSummaryQuery.isError}
-              ready={data !== undefined || portfolioSummaryQuery.isSuccess}
-            />
+            {/* 2. Right Rail: Liquidity, Khata & Portfolio (Mobile order #2, Desktop: Col 2) */}
+            <aside
+              aria-label="Accounts and holdings overview"
+              className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1"
+            >
+              <AccountsCard
+                accounts={data?.accounts ?? []}
+                ready={data !== undefined}
+                period={period}
+                availableYears={yearsQuery.years}
+                onPeriodChange={(p) => setPickedYear(p.year)}
+              />
+              <div className="flex flex-col gap-4">
+                <FriendsDuesCard
+                  frontedCardUsagePaise={data?.fronted_card_usage_paise ?? 0}
+                  periodLabel={periodLabel(period)}
+                />
+                <PortfolioCard
+                  valuePaise={
+                    portfolioSummaryQuery.data?.current_value_paise ??
+                    data?.portfolio_value_paise ??
+                    0
+                  }
+                  count={count}
+                  tradePriced={tradePriced}
+                  unvalued={unvalued}
+                  holdings={holdings}
+                  holdingsError={holdingsQuery.isError}
+                  portfolioSummary={portfolioSummaryQuery.data}
+                  portfolioSummaryError={portfolioSummaryQuery.isError}
+                  ready={data !== undefined || portfolioSummaryQuery.isSuccess}
+                />
+              </div>
+            </aside>
           </div>
-        </aside>
-      </div>
 
-      {/* Tier 3: Full-Width Strategic Wealth Horizon Deck */}
-      <MacroWealthDeck overview={data} />
+          {/* Tier 3: Full-Width Strategic Wealth Horizon Deck */}
+          <MacroWealthDeck overview={data} />
+        </>
+      )}
     </div>
   );
 }
@@ -209,7 +209,7 @@ export function Overview() {
 function GroupLabel({ children }: { children: ReactNode }) {
   return (
     <span
-      className="text-[10px] font-medium uppercase text-muted-foreground/80"
+      className="text-[10px] font-medium uppercase text-muted-foreground"
       style={{ letterSpacing: "0.11em" }}
     >
       {children}
@@ -230,11 +230,17 @@ function AccountsCard({
   availableYears: number[];
   onPeriodChange: (p: Period) => void;
 }) {
+  const headingId = useId();
   const year = period.year;
   return (
-    <section className="rounded-lg border border-border bg-card">
-      <div className="flex h-10 items-center justify-between gap-2 px-4">
-        <Eyebrow as="h2">Accounts</Eyebrow>
+    <section
+      aria-labelledby={headingId}
+      className="rounded-lg border border-border bg-card"
+    >
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 py-1.5">
+        <Eyebrow as="h2" id={headingId}>
+          Accounts
+        </Eyebrow>
         <div
           className="flex items-center gap-1.5"
           title="Year applies to credit card spend only; bank, cash, and investment balances are live"
@@ -248,6 +254,7 @@ function AccountsCard({
             onChange={onPeriodChange}
             allowMonth={false}
             align="end"
+            ariaLabel="Credit card spend year"
           />
         </div>
       </div>
@@ -274,12 +281,12 @@ function AccountsCard({
                 <div className="flex items-baseline gap-2 px-4 pb-1 pt-2.5">
                   <GroupLabel>{g.label}</GroupLabel>
                   {g.type === "credit_card" ? (
-                    <span className="text-[10px] text-muted-foreground/70">
+                    <span className="text-[10px] text-muted-foreground">
                       spent in {periodLabel({ year })} · not in net worth
                     </span>
                   ) : null}
                   {g.type === "investment" ? (
-                    <span className="text-[10px] text-muted-foreground/70">
+                    <span className="text-[10px] text-muted-foreground">
                       not in net worth
                     </span>
                   ) : null}
@@ -321,7 +328,7 @@ function AccountRow({ account }: { account: AccountBalanceRow }) {
         <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/90">
           {account.name}
           {account.archived ? (
-            <span className="ml-1.5 text-[10.5px] font-normal text-muted-foreground/70">
+            <span className="ml-1.5 text-[10.5px] font-normal text-muted-foreground">
               {" "}
               archived
             </span>
@@ -339,7 +346,7 @@ function AccountRow({ account }: { account: AccountBalanceRow }) {
       </div>
 
       {hasBreakdown ? (
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/80">
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
           {grossSpendPaise > 0 ? (
             <span>
               Spend: <Sensitive>{formatINR(grossSpendPaise)}</Sensitive>
@@ -382,6 +389,7 @@ function PortfolioCard({
   portfolioSummaryError: boolean;
   ready: boolean;
 }) {
+  const headingId = useId();
   const { data: priceStatus } = usePriceStatus();
   const staleCount = holdings.filter(
     (h) =>
@@ -469,9 +477,14 @@ function PortfolioCard({
           : "text-foreground";
 
   return (
-    <section className="rounded-lg border border-border bg-card">
-      <div className="flex h-10 items-center justify-between gap-2 px-4">
-        <Eyebrow as="h2">Portfolio</Eyebrow>
+    <section
+      aria-labelledby={headingId}
+      className="rounded-lg border border-border bg-card"
+    >
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-4 py-1.5">
+        <Eyebrow as="h2" id={headingId}>
+          Portfolio
+        </Eyebrow>
         <div className="flex items-center gap-2">
           <span className={cn("text-[10.5px] font-medium", badgeTone)}>
             {badgeLabel}
@@ -553,7 +566,7 @@ function PortfolioCard({
           className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
         >
           <span>View portfolio dashboard</span>
-          <span>→</span>
+          <span aria-hidden="true">→</span>
         </Link>
       </div>
     </section>
@@ -598,14 +611,15 @@ function Sparkline({ data, className }: { data: number[]; className?: string }) 
 function RecentActivity({
   rows,
   accountsById,
-  categoryColorById,
+  categoriesById,
   status,
 }: {
   rows: TransactionRead[];
   accountsById: Map<number, string>;
-  categoryColorById: Map<number, CategoryColor | null>;
+  categoriesById: Map<number, CategoryRead>;
   status: "pending" | "error" | "success";
 }) {
+  const headingId = useId();
   const now = new Date();
   const istToday = istTodayDate(now);
   const istAnchor = istMonthAnchor(now);
@@ -638,10 +652,15 @@ function RecentActivity({
     monthTotalsQ.data?.net_paise ?? monthIncome + rawExpense;
 
   return (
-    <section className="rounded-lg border border-border bg-card">
+    <section
+      aria-labelledby={headingId}
+      className="rounded-lg border border-border bg-card"
+    >
       {/* Header with Title, Sparkline and View All */}
-      <div className="flex h-11 items-center justify-between border-b border-border/40 px-4">
-        <Eyebrow as="h2">Recent activity &amp; Cashflow</Eyebrow>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border/40 px-4 py-2">
+        <Eyebrow as="h2" id={headingId}>
+          Recent activity &amp; Cashflow
+        </Eyebrow>
         <div className="flex items-center gap-3">
           {weeklyQuery.isError ? (
             <span className="hidden text-[10px] text-neg sm:inline">
@@ -652,7 +671,7 @@ function RecentActivity({
               className="hidden sm:flex items-center gap-1.5"
               title="14-week spending velocity"
             >
-              <span className="text-[10px] text-muted-foreground/70">14w velocity</span>
+              <span className="text-[10px] text-muted-foreground">14w velocity</span>
               <Sparkline
                 data={sparkData}
                 className={cn(hidden && "select-none blur-[3px]") || undefined}
@@ -663,7 +682,7 @@ function RecentActivity({
             href="/expenses"
             className="text-[12px] font-medium text-primary hover:underline"
           >
-            View all →
+            View all <span aria-hidden="true">→</span>
           </Link>
         </div>
       </div>
@@ -680,19 +699,26 @@ function RecentActivity({
           </span>
         ) : (
           <>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="text-muted-foreground">
                 {formatMonthYear(istAnchor)}:
               </span>
-              <span className="text-pos">
+              <span className="whitespace-nowrap text-pos">
                 Inflow{" "}
                 <Sensitive>
                   {monthIncome >= 0 ? "+" : "−"}
                   {formatINR(Math.abs(monthIncome))}
                 </Sensitive>
               </span>
-              <span className="text-muted-foreground/60">·</span>
-              <span className={rawExpense > 0 ? "text-pos" : "text-foreground"}>
+              <span aria-hidden="true" className="text-muted-foreground">
+                ·
+              </span>
+              <span
+                className={cn(
+                  "whitespace-nowrap",
+                  rawExpense > 0 ? "text-pos" : "text-foreground",
+                )}
+              >
                 Outflow{" "}
                 <Sensitive>
                   {rawExpense > 0 ? "+" : "−"}
@@ -700,7 +726,7 @@ function RecentActivity({
                 </Sensitive>
               </span>
             </div>
-            <div>
+            <div className="whitespace-nowrap">
               <span className="text-muted-foreground">Net </span>
               <span
                 className={cn(
@@ -745,18 +771,27 @@ function RecentActivity({
         </p>
       ) : (
         <div className="divide-y divide-border/40">
-          {rows.map((t) => (
-            <ActivityRow
-              key={t.id}
-              txn={t}
-              accountName={accountsById.get(t.account_id) ?? "—"}
-              categoryColor={
-                t.category_id != null
-                  ? (categoryColorById.get(t.category_id) ?? null)
-                  : null
-              }
-            />
-          ))}
+          {rows.map((t) => {
+            const catName = categoryLabel(
+              t.category_id,
+              categoriesById,
+              t.category_name,
+              t.category_parent_name,
+            );
+            const catColor =
+              t.category_id != null
+                ? (categoriesById.get(t.category_id)?.display_color ?? null)
+                : null;
+            return (
+              <ActivityRow
+                key={t.id}
+                txn={t}
+                accountName={accountsById.get(t.account_id) ?? "—"}
+                categoryName={catName}
+                categoryColor={catColor}
+              />
+            );
+          })}
         </div>
       )}
 
@@ -768,7 +803,7 @@ function RecentActivity({
         >
           + Add transaction
         </Link>
-        <span className="text-muted-foreground/70">
+        <span className="text-muted-foreground">
           Showing {rows.length} newest confirmed
         </span>
       </div>
@@ -779,19 +814,21 @@ function RecentActivity({
 function ActivityRow({
   txn,
   accountName,
+  categoryName,
   categoryColor,
 }: {
   txn: TransactionRead;
   accountName: string;
+  categoryName: string;
   categoryColor: CategoryColor | null;
 }) {
   const isCredit = txn.amount_paise > 0;
   const isTransfer = txn.transaction_type === "transfer";
   const merchant = txn.merchant_raw?.trim() || "—";
   return (
-    <div className="flex items-center gap-3 px-4 py-2 transition-colors hover:bg-muted/15">
+    <div className="flex items-center gap-2 px-4 py-2 transition-colors hover:bg-muted/15 sm:gap-3">
       <span
-        className="w-[72px] shrink-0 text-[11.5px] tabular-nums text-muted-foreground"
+        className="w-[50px] shrink-0 text-[11.5px] leading-tight tabular-nums text-muted-foreground sm:w-[74px] sm:whitespace-nowrap"
         style={{ fontVariantNumeric: "tabular-nums lining-nums" }}
       >
         {formatDate(txn.date)}
@@ -799,6 +836,7 @@ function ActivityRow({
       <span className="flex w-3 shrink-0 items-center justify-center">
         {isTransfer ? (
           <span
+            role="img"
             aria-label="Transfer"
             title="Transfer"
             className="inline-flex items-center justify-center text-muted-foreground"
@@ -806,24 +844,33 @@ function ActivityRow({
             <IconExchange className="size-3" />
           </span>
         ) : (
-          <CategoryDot categoryId={txn.category_id} color={categoryColor} />
+          <span
+            role="img"
+            aria-label={categoryName}
+            title={categoryName}
+            className="inline-flex items-center justify-center"
+          >
+            <CategoryDot categoryId={txn.category_id} color={categoryColor} />
+          </span>
         )}
       </span>
-      <span
-        className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90"
-        title={merchant === "—" ? undefined : merchant}
-      >
-        {merchant}
-      </span>
-      <span
-        className="hidden shrink-0 truncate text-[11.5px] text-muted-foreground sm:block max-w-[130px] text-right"
-        title={accountName}
-      >
-        {accountName}
-      </span>
+      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <span
+          className="min-w-0 truncate text-[12.5px] text-foreground/90"
+          title={merchant === "—" ? undefined : merchant}
+        >
+          {merchant}
+        </span>
+        <span
+          className="truncate text-[11px] text-muted-foreground sm:max-w-[130px] sm:shrink-0 sm:text-right sm:text-[11.5px]"
+          title={accountName}
+        >
+          {accountName}
+        </span>
+      </div>
       <span
         className={cn(
-          "w-[95px] shrink-0 text-right text-[12.5px] font-medium",
+          "min-w-[76px] shrink-0 text-right text-[12.5px] font-medium sm:w-[95px]",
           isCredit ? "text-pos" : "text-foreground",
         )}
         style={MONO}

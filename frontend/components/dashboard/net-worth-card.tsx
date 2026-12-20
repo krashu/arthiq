@@ -149,9 +149,9 @@ export function NetWorthTooltipContent({
       </div>
 
       {item.raw_liabilities_paise > 0 && (
-        <div className="mt-1 flex items-center justify-between gap-4 font-medium text-rose-500">
+        <div className="mt-1 flex items-center justify-between gap-4 font-medium text-rose-600 dark:text-rose-400">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#f43f5e]" />
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#f43f5e]" />
             Liabilities:
           </span>
           <span>
@@ -169,6 +169,7 @@ export function NetWorthTooltipContent({
               <div key={series.paiseKey} className="flex justify-between gap-3">
                 <span className="flex items-center gap-1.5">
                   <span
+                    aria-hidden="true"
                     className="h-2 w-2 rounded-full"
                     style={{ backgroundColor: series.color }}
                   />
@@ -507,7 +508,7 @@ export function NetWorthCard({
               {delta30dPct !== null && delta30dPct !== undefined && (
                 <span>({delta30dPct > 0 ? "+" : ""}{delta30dPct}%)</span>
               )}
-              <span className="text-muted-foreground/80 font-normal">30d</span>
+              <span className="text-muted-foreground font-normal">30d</span>
             </div>
           ) : null}
 
@@ -544,13 +545,23 @@ export function NetWorthCard({
           {(summary.breakdown?.peer_receivables_paise ?? 0) > 0 ? (
             <>
               {" · "}
-              Receivables <Sensitive className="text-emerald-600 dark:text-emerald-400">+{formatINR(summary.breakdown.peer_receivables_paise)}</Sensitive>
+              <span className="whitespace-nowrap">
+                Receivables{" "}
+                <Sensitive className="text-emerald-600 dark:text-emerald-400">
+                  +{formatINR(summary.breakdown.peer_receivables_paise)}
+                </Sensitive>
+              </span>
             </>
           ) : null}
           {liabilitiesPaise > 0 ? (
             <>
               {" · "}
-              Liabilities <Sensitive className="text-rose-600 dark:text-rose-400">−{formatINR(liabilitiesPaise)}</Sensitive>
+              <span className="whitespace-nowrap">
+                Liabilities{" "}
+                <Sensitive className="text-rose-600 dark:text-rose-400">
+                  −{formatINR(liabilitiesPaise)}
+                </Sensitive>
+              </span>
             </>
           ) : null}
         </p>
@@ -558,7 +569,7 @@ export function NetWorthCard({
 
       {overview && overview.fx_unavailable_count > 0 ? (
         <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-          ⚠ Excludes {overview.fx_unavailable_count} holding
+          <span aria-hidden="true">⚠</span> Excludes {overview.fx_unavailable_count} holding
           {overview.fx_unavailable_count === 1 ? "" : "s"} with no price.
         </p>
       ) : null}
@@ -579,7 +590,7 @@ export function NetWorthCard({
             <div className="flex items-center gap-2">
               <Eyebrow as="h2">Net Worth Timeline & Wealth Trajectory</Eyebrow>
               <span className="flex items-center gap-1 text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 Live
               </span>
               <Link
@@ -594,7 +605,11 @@ export function NetWorthCard({
 
           <div className="flex flex-col items-end gap-2">
             {/* View Composition Toggle in Standalone Mode */}
-            <div className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5">
+            <div
+              role="group"
+              aria-label="Chart composition"
+              className="flex items-center rounded-md border border-border/60 bg-muted/40 p-0.5"
+            >
               <Button
                 variant="ghost"
                 size="sm"
@@ -626,7 +641,11 @@ export function NetWorthCard({
             </div>
 
             {/* Range Selector Pill Bar in Standalone Mode */}
-            <div className="flex items-center rounded-md border bg-muted/40 p-0.5">
+            <div
+              role="group"
+              aria-label="Time range"
+              className="flex flex-wrap items-center rounded-md border bg-muted/40 p-0.5"
+            >
               {RANGES.map((r) => (
                 <Button
                   key={r}
@@ -899,7 +918,7 @@ export function NetWorthCard({
           <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-border/40 px-4 pt-3 text-[11px] text-muted-foreground">
             {effectiveComposition === "total" ? (
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#10b981]" />
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#10b981]" />
                 Net Worth
               </span>
             ) : (
@@ -907,6 +926,7 @@ export function NetWorthCard({
                 {ASSET_BREAKDOWN_SERIES.map((series) => (
                   <span key={series.paiseKey} className="flex items-center gap-1.5">
                     <span
+                      aria-hidden="true"
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: series.color }}
                     />
@@ -914,12 +934,12 @@ export function NetWorthCard({
                   </span>
                 ))}
                 <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                  <span className="inline-block h-0.5 w-3 bg-[#10b981]" />
+                  <span aria-hidden="true" className="inline-block h-0.5 w-3 bg-[#10b981]" />
                   Net Worth
                 </span>
                 {hasLiabilities && (
-                  <span className="flex items-center gap-1.5 text-rose-500">
-                    <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#f43f5e]" />
+                  <span className="flex items-center gap-1.5 whitespace-nowrap text-rose-600 dark:text-rose-400">
+                    <span aria-hidden="true" className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#f43f5e]" />
                     Liabilities
                   </span>
                 )}
