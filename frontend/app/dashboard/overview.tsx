@@ -21,8 +21,8 @@
  *                          - Friends & Khata dues (To Collect vs To Pay)
  *                          - Portfolio valuation with live NAV indicator & /portfolio link
  *
- *   Tier 3 — Strategic Wealth Horizon Deck (~380px · Tabbed Deck):
- *            Consolidates low-frequency macro visualizers into a Radix Tabbed Deck:
+ *   Tier 3 — Strategic Wealth Horizon Deck (~380px · Full-Width Tabbed Deck):
+ *            Sits full-width below Tier 2, consolidating low-frequency macro visualizers:
  *            - Tab 1: Net Worth Trajectory (7-asset stacked area chart, milestones, 1M-ALL)
  *            - Tab 2: Cashflow Waterfall (Annual Inflow-to-Wealth conversion CY/FY)
  *
@@ -31,7 +31,7 @@
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import {
   getOverview,
@@ -42,7 +42,6 @@ import {
   listTransactions,
   type AccountBalanceRow,
   type CategoryColor,
-  type OverviewResponse,
   type TransactionRead,
 } from "@/lib/api/client";
 import { formatDate, formatINR, formatMonthYear } from "@/lib/format";
@@ -82,6 +81,7 @@ export function Overview() {
   const overviewQuery = useQuery({
     queryKey: ["dashboards", "overview", periodParams(period)],
     queryFn: () => getOverview(periodParams(period)),
+    placeholderData: keepPreviousData,
   });
 
   // Recent activity — 8 newest confirmed transactions
@@ -133,13 +133,10 @@ export function Overview() {
       {/* Tier 1: 5-Second Daily Financial Pulse Ribbon */}
       <DailyPulseRibbon overview={data} isLoading={overviewQuery.isLoading} />
 
-      {/* Tier 2 & 3: Asymmetric Responsive Cockpit */}
+      {/* Tier 2: Two-Column Operational Desk */}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(340px,380px)]">
-        {/* 1. Recent Activity & Cashflow Velocity (Mobile order #1, Desktop: Col 1 Row 1) */}
-        <section
-          aria-label="Recent Activity and Cashflow"
-          className="xl:col-start-1 xl:row-start-1"
-        >
+        {/* 1. Recent Activity & Cashflow Velocity (Mobile order #1, Desktop: Col 1) */}
+        <section aria-label="Recent Activity and Cashflow">
           <RecentActivity
             rows={recentQuery.data ?? []}
             accountsById={accountsById}
@@ -148,10 +145,10 @@ export function Overview() {
           />
         </section>
 
-        {/* 2. Right Rail: Liquidity, Khata & Portfolio (Mobile order #2, Desktop: Col 2 Row 1-2) */}
+        {/* 2. Right Rail: Liquidity, Khata & Portfolio (Mobile order #2, Desktop: Col 2) */}
         <aside
           aria-label="Accounts and holdings overview"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:col-start-2 xl:row-start-1 xl:row-span-2 xl:grid-cols-1"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1"
         >
           <AccountsCard
             accounts={data?.accounts ?? []}
@@ -161,7 +158,7 @@ export function Overview() {
             onPeriodChange={(p) => setPickedYear(p.year)}
           />
           <div className="flex flex-col gap-4">
-            <FriendsDuesCard overview={data} />
+            <FriendsDuesCard />
             <PortfolioCard
               valuePaise={data?.portfolio_value_paise ?? 0}
               count={
@@ -173,12 +170,10 @@ export function Overview() {
             />
           </div>
         </aside>
-
-        {/* 3. Strategic Wealth Horizon Deck (Mobile order #3, Desktop: Col 1 Row 2) */}
-        <div className="xl:col-start-1 xl:row-start-2">
-          <MacroWealthDeck overview={data} />
-        </div>
       </div>
+
+      {/* Tier 3: Full-Width Strategic Wealth Horizon Deck */}
+      <MacroWealthDeck overview={data} />
     </div>
   );
 }
@@ -210,14 +205,23 @@ function AccountsCard({
   const year = period.year;
   return (
     <section className="rounded-lg border border-border bg-card">
-      <div className="flex h-10 items-center justify-between px-4">
+      <div className="flex h-10 items-center justify-between gap-2 px-4">
         <Eyebrow as="h2">Accounts</Eyebrow>
-        <PeriodPicker
-          period={period}
-          availableYears={availableYears}
-          onChange={onPeriodChange}
-          allowMonth={false}
-        />
+        <div
+          className="flex items-center gap-1.5"
+          title="Year applies to credit card spend only; bank, cash, and investment balances are live"
+        >
+          <span className="text-[10.5px] font-medium text-muted-foreground">
+            CC Spend
+          </span>
+          <PeriodPicker
+            period={period}
+            availableYears={availableYears}
+            onChange={onPeriodChange}
+            allowMonth={false}
+            align="end"
+          />
+        </div>
       </div>
       {!ready ? (
         <p className="px-4 pb-4 text-[13px] text-muted-foreground">Loading…</p>

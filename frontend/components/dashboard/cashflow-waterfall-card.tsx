@@ -12,7 +12,7 @@
  * Supports calendar-year and financial-year scopes with privacy masking.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -34,6 +34,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Eyebrow } from "@/components/ui/eyebrow";
+import { PeriodPicker } from "@/components/dashboard/period-picker";
 import { useAvailableYears } from "@/components/dashboard/use-available-years";
 import {
   getCashflowWaterfall,
@@ -41,7 +42,7 @@ import {
   type YearType,
 } from "@/lib/api/client";
 import { compactINR, formatINR } from "@/lib/format";
-import { currentYear } from "@/lib/period";
+import { currentYear, waterfallYearLabel } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
 /**
@@ -145,17 +146,32 @@ const CHART_CONFIG = {
   amount: { label: "Cashflow", color: "#3b82f6" },
 } satisfies ChartConfig;
 
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    const mql = window.matchMedia("(min-width: 768px)");
+    const update = () => setIsDesktop(mql.matches);
+    update();
+    mql.addEventListener("change", update);
+    return () => mql.removeEventListener("change", update);
+  }, []);
+
+  return isDesktop;
+}
+
 function TruncatedCategoryTick({
   x,
   y,
   payload,
+  maxChars = 15,
 }: {
   x?: number;
   y?: number;
   payload?: { value?: string };
+  maxChars?: number;
 }) {
   const val = String(payload?.value ?? "");
-  const maxChars = 14;
   const truncated = val.length > maxChars ? `${val.slice(0, maxChars)}…` : val;
   return (
     <g transform={`translate(${x ?? 0},${y ?? 0})`}>
@@ -191,6 +207,7 @@ export function CashflowWaterfallCard({
   onYearChange,
 }: CashflowWaterfallCardProps) {
   const { hidden } = useBalanceHidden();
+  const isDesktop = useIsDesktop();
   const yearsQuery = useAvailableYears();
 
   const [internalYear, setInternalYear] = useState<number>(() => currentYear());
@@ -217,11 +234,24 @@ export function CashflowWaterfallCard({
   // Transform steps into waterfall stacked segments [base, amount]
   const chartData = useMemo(() => buildWaterfallChartData(steps), [steps]);
 
+  // Treat all-zero waterfall steps as an empty state rather than drawing zero-width bars.
+  const hasWaterfallData = useMemo(
+    () =>
+      chartData.some(
+        (d) => d.signed_amount_paise !== 0 || d.cumulative_paise !== 0,
+      ),
+    [chartData],
+  );
+
   const grossIncome = data?.gross_income_paise ?? 0;
   const excludedIncome = data?.excluded_income_paise ?? 0;
   const livingExpenses = data?.total_living_expenses_paise ?? 0;
   const excludedSpend = data?.excluded_spend_paise ?? 0;
+  const investmentTransfers = data?.investment_transfers_paise ?? 0;
   const netSurplus = data?.net_liquid_surplus_paise ?? 0;
+
+  const yAxisWidth = isDesktop ? 210 : 130;
+  const maxLabelChars = isDesktop ? 32 : 15;
 
   // Dynamic vertical height scaling to eliminate vertical bar cramping
   const dynamicHeight = Math.max(300, chartData.length * 36 + 48);
@@ -259,6 +289,16 @@ export function CashflowWaterfallCard({
           <Sensitive className="text-teal-600 dark:text-teal-400">
             {excludedSpend < 0 ? "−" : "+"}
             {formatINR(Math.abs(excludedSpend))}
+          </Sensitive>
+        </div>
+      ) : null}
+
+      {investmentTransfers !== 0 ? (
+        <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
+          <span className="text-muted-foreground font-normal">Investments:</span>
+          <Sensitive className="text-blue-600 dark:text-blue-400">
+            {investmentTransfers < 0 ? "−" : "+"}
+            {formatINR(Math.abs(investmentTransfers))}
           </Sensitive>
         </div>
       ) : null}
@@ -335,17 +375,14 @@ export function CashflowWaterfallCard({
               </Button>
             </div>
 
-            <select
-              value={effectiveYear}
-              onChange={(e) => setEffectiveYear(Number(e.target.value))}
-              className="h-8 rounded-md border border-input bg-background px-2 py-1 text-[12px] font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {yearsQuery.years.map((y) => (
-                <option key={y} value={y}>
-                  {effectiveYearType === "fiscal" ? `FY ${y}-${(y + 1) % 100}` : y}
-                </option>
-              ))}
-            </select>
+            <PeriodPicker
+              period={{ year: effectiveYear }}
+              availableYears={yearsQuery.years}
+              onChange={(p) => setEffectiveYear(p.year)}
+              allowMonth={false}
+              align="end"
+              yearLabel={(y) => waterfallYearLabel(y, effectiveYearType)}
+            />
           </div>
         </CardHeader>
       ) : null}
@@ -362,7 +399,7 @@ export function CashflowWaterfallCard({
           <div className="flex h-[280px] items-center justify-center text-sm text-neg">
             Unable to load cashflow waterfall.
           </div>
-        ) : chartData.length === 0 ? (
+        ) : !hasWaterfallData ? (
           <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">
             No income or spending records found for this year.
           </div>
@@ -378,7 +415,7 @@ export function CashflowWaterfallCard({
             <BarChart
               layout="vertical"
               data={chartData}
-              margin={{ top: 12, right: 32, left: 16, bottom: 12 }}
+              margin={{ top: 12, right: 32, left: 12, bottom: 12 }}
             >
               <CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.2} />
 
@@ -389,7 +426,9 @@ export function CashflowWaterfallCard({
                 axisLine={false}
                 tickMargin={8}
                 fontSize={11}
-                tickFormatter={(val: number) => (hidden ? "••••" : compactINR(val * 100))}
+                tickFormatter={(val: number) =>
+                  hidden ? "••••" : compactINR(Math.round(val * 100))
+                }
               />
 
               <YAxis
@@ -397,9 +436,9 @@ export function CashflowWaterfallCard({
                 dataKey="label"
                 tickLine={false}
                 axisLine={false}
-                width={130}
+                width={yAxisWidth}
                 interval={0}
-                tick={<TruncatedCategoryTick />}
+                tick={<TruncatedCategoryTick maxChars={maxLabelChars} />}
               />
 
               <ReferenceLine x={0} stroke="#94a3b8" opacity={0.4} />
@@ -438,7 +477,11 @@ export function CashflowWaterfallCard({
                       <div className="mt-0.5 flex items-center justify-between gap-4 text-[11px] text-muted-foreground">
                         <span>Cumulative Level:</span>
                         <span className="font-medium text-foreground">
-                          {hidden ? "••••" : formatINR(item.cumulative_paise)}
+                          {hidden
+                            ? "••••"
+                            : `${item.cumulative_paise < 0 ? "−" : ""}${formatINR(
+                                Math.abs(item.cumulative_paise),
+                              )}`}
                         </span>
                       </div>
                     </div>

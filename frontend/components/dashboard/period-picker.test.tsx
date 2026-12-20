@@ -53,4 +53,21 @@ describe("PeriodPicker (components/dashboard/period-picker.tsx)", () => {
     await user.click(await screen.findByRole("menuitem", { name: "2025" }));
     expect(onChange).toHaveBeenCalledWith({ year: 2025, mon: 2 });
   });
+
+  it("supports align=\"end\" for right-aligned dropdown menus", async () => {
+    const onChange = vi.fn();
+    const { user } = renderWithProviders(
+      <PeriodPicker
+        period={{ year: 2026 }}
+        availableYears={[2026, 2025]}
+        onChange={onChange}
+        allowMonth={false}
+        align="end"
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "2026" }));
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveAttribute("data-align", "end");
+  });
 });

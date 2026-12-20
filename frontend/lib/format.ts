@@ -1,3 +1,5 @@
+import { parseLocalYMD } from "@/lib/dates";
+
 const inrFmt = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
@@ -19,6 +21,16 @@ const dateYearFmt = new Intl.DateTimeFormat("en-IN", {
 const monthYearFmt = new Intl.DateTimeFormat("en-IN", {
   month: "long",
   year: "numeric",
+});
+
+const axisDayFmt = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+});
+
+const axisMonthFmt = new Intl.DateTimeFormat("en-IN", {
+  month: "short",
+  year: "2-digit",
 });
 
 /** Drop the sign from a negative zero before `Intl` sees it. `-0 / 100` is `-0`,
@@ -140,7 +152,8 @@ export function formatUnits(value: string, maxDp = 4): string {
  * hydration mismatch. For a date RANGE use `formatDateRange` (it decides the
  * year once for both endpoints, so the label can't go asymmetric at a boundary). */
 export function formatDate(iso: string): string {
-  const d = new Date(iso);
+  const d = parseLocalYMD(iso);
+  if (Number.isNaN(d.getTime())) return iso;
   const fmt =
     d.getFullYear() === new Date().getFullYear() ? dateFmt : dateYearFmt;
   return fmt.format(d);
@@ -152,7 +165,8 @@ export function formatDate(iso: string): string {
  * the user is confirming exactly what will be committed, so the year is load-
  * bearing even when it happens to be the current one. */
 export function formatDateWithYear(iso: string): string {
-  return dateYearFmt.format(new Date(iso));
+  const d = parseLocalYMD(iso);
+  return Number.isNaN(d.getTime()) ? iso : dateYearFmt.format(d);
 }
 
 /** A start–end range for display ("1 Jun – 30 Jun", or "1 Dec 2025 – 31 Dec 2025").
@@ -160,14 +174,25 @@ export function formatDateWithYear(iso: string): string {
  * either falls outside the current year (or the range crosses a year), never on
  * just one — so a year-boundary comparison reads symmetrically. */
 export function formatDateRange(startIso: string, endIso: string): string {
-  const start = new Date(startIso);
-  const end = new Date(endIso);
+  const start = parseLocalYMD(startIso);
+  const end = parseLocalYMD(endIso);
   const currentYear = new Date().getFullYear();
   const fmt =
     start.getFullYear() === currentYear && end.getFullYear() === currentYear
       ? dateFmt
       : dateYearFmt;
   return `${fmt.format(start)} – ${fmt.format(end)}`;
+}
+
+/** Compact X-axis tick for a `YYYY-MM-DD` chart point ("1 May" at sub-year
+ *  ranges; "May 26" at 1Y+ ranges). Falls back to the raw string if invalid. */
+export function formatAxisDate(
+  ymd: string,
+  granularity: "day" | "month",
+): string {
+  const d = parseLocalYMD(ymd);
+  if (Number.isNaN(d.getTime())) return ymd;
+  return (granularity === "day" ? axisDayFmt : axisMonthFmt).format(d);
 }
 
 /** "June 2026" — the SummaryStrip month anchor label. */

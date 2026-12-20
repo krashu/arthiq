@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   monthKey,
   monthRange,
+  parseLocalYMD,
   parseUtcInstant,
   thisMonthAnchor,
   toLocalYMD,
@@ -88,5 +89,19 @@ describe("parseUtcInstant", () => {
     expect(parseUtcInstant("2026-06-24T11:30:01+05:30").toISOString()).toBe(
       "2026-06-24T06:00:01.000Z",
     );
+  });
+});
+
+describe("parseLocalYMD", () => {
+  it("parses YYYY-MM-DD into a local calendar Date without UTC shift", () => {
+    const d = parseLocalYMD("2026-05-01");
+    expect(d.getFullYear()).toBe(2026);
+    expect(d.getMonth()).toBe(4);
+    expect(d.getDate()).toBe(1);
+  });
+
+  it("falls back to standard Date parsing when a time component is present", () => {
+    const d = parseLocalYMD("2026-06-24T06:00:01Z");
+    expect(d.toISOString()).toBe("2026-06-24T06:00:01.000Z");
   });
 });

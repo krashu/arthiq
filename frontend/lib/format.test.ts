@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   compactINR,
+  formatAxisDate,
   formatDate,
   formatDateRange,
   formatDateWithYear,
@@ -137,5 +138,12 @@ describe("Date formatters", () => {
   it("formats date ranges symmetrically", () => {
     const range = formatDateRange("2026-06-01T00:00:00Z", "2026-06-30T00:00:00Z");
     expect(range).toMatch(/1\sJun.*–.*30\sJun/);
+  });
+
+  it("formats YYYY-MM-DD chart axis dates by granularity and falls back on invalid values", () => {
+    expect(formatAxisDate("2026-05-01", "day")).toMatch(/1\sMay/);
+    expect(formatAxisDate("2026-05-01", "month")).toMatch(/May\s26/);
+    expect(formatAxisDate("not-a-date", "month")).toBe("not-a-date");
+    expect(formatDateWithYear("2026-05-01")).toMatch(/1\sMay\s2026/);
   });
 });

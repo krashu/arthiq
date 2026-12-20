@@ -44,7 +44,12 @@ import {
   type OverviewResponse,
   type TimelineRange,
 } from "@/lib/api/client";
-import { compactINR, formatINR } from "@/lib/format";
+import {
+  compactINR,
+  formatAxisDate,
+  formatDateWithYear,
+  formatINR,
+} from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const CHART_CONFIG = {
@@ -67,6 +72,117 @@ const MILESTONES = [
   { value: 5_000_000, label: "₹50L" },
   { value: 10_000_000, label: "₹1Cr" },
 ];
+
+type BreakdownPaiseKey =
+  | "raw_bank_cash_paise"
+  | "raw_indian_mf_paise"
+  | "raw_indian_equity_paise"
+  | "raw_us_equity_paise"
+  | "raw_debt_fd_paise"
+  | "raw_gold_paise"
+  | "raw_peer_receivables_paise";
+
+const ASSET_BREAKDOWN_SERIES: {
+  label: string;
+  color: string;
+  paiseKey: BreakdownPaiseKey;
+}[] = [
+  { label: "Cash & Bank", color: "#0ea5e9", paiseKey: "raw_bank_cash_paise" },
+  { label: "Mutual Funds", color: "#8b5cf6", paiseKey: "raw_indian_mf_paise" },
+  { label: "Equity", color: "#3b82f6", paiseKey: "raw_indian_equity_paise" },
+  { label: "US Stocks", color: "#ec4899", paiseKey: "raw_us_equity_paise" },
+  { label: "Fixed Income", color: "#64748b", paiseKey: "raw_debt_fd_paise" },
+  { label: "Gold", color: "#eab308", paiseKey: "raw_gold_paise" },
+  {
+    label: "Peer Receivables",
+    color: "#14b8a6",
+    paiseKey: "raw_peer_receivables_paise",
+  },
+];
+
+export interface NetWorthChartPoint {
+  date: string;
+  raw_net_worth_paise: number;
+  raw_liabilities_paise: number;
+  raw_bank_cash_paise: number;
+  raw_indian_mf_paise: number;
+  raw_indian_equity_paise: number;
+  raw_us_equity_paise: number;
+  raw_debt_fd_paise: number;
+  raw_gold_paise: number;
+  raw_peer_receivables_paise: number;
+}
+
+/**
+ * Tooltip card for NetWorthCard; formats date via `lib/format.ts` (`formatDateWithYear`)
+ * and reads exact integer `*_paise` fields rather than scaled rupee floats.
+ */
+export function NetWorthTooltipContent({
+  active,
+  payload,
+  composition,
+  hidden,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: NetWorthChartPoint }>;
+  composition: "total" | "breakdown";
+  hidden: boolean;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload;
+  if (!item) return null;
+
+  return (
+    <div className="rounded-lg border bg-background/95 p-2.5 shadow-lg backdrop-blur-sm text-[12px]">
+      <div className="font-semibold text-foreground pb-1 border-b border-border/40">
+        {formatDateWithYear(item.date)}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-4 font-bold text-emerald-600 dark:text-emerald-400">
+        <span>Net Worth:</span>
+        <span>
+          {hidden
+            ? "••••"
+            : `${item.raw_net_worth_paise < 0 ? "−" : ""}${formatINR(
+                Math.abs(item.raw_net_worth_paise),
+              )}`}
+        </span>
+      </div>
+
+      {item.raw_liabilities_paise > 0 && (
+        <div className="mt-1 flex items-center justify-between gap-4 font-medium text-rose-500">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-[#f43f5e]" />
+            Liabilities:
+          </span>
+          <span>
+            {hidden ? "••••" : `−${formatINR(item.raw_liabilities_paise)}`}
+          </span>
+        </div>
+      )}
+
+      {composition === "breakdown" ? (
+        <div className="mt-1 flex flex-col gap-0.5 text-muted-foreground text-[11px] border-t border-border/30 pt-1">
+          {ASSET_BREAKDOWN_SERIES.map((series) => {
+            const paise = item[series.paiseKey];
+            if (paise <= 0) return null;
+            return (
+              <div key={series.paiseKey} className="flex justify-between gap-3">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: series.color }}
+                  />
+                  {series.label}:
+                </span>
+                <span>{hidden ? "••••" : formatINR(paise)}</span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function getNiceTicks(maxVal: number, targetCount = 4): { ticks: number[]; yMax: number } {
   if (maxVal <= 0) return { ticks: [0], yMax: 1000 };
@@ -183,29 +299,16 @@ export function NetWorthCard({
   const timeline = timelineQuery.data;
   const points = timeline?.points ?? [];
 
-  // Executive Wealth Vitals
-  const savingsRatePct = useMemo(() => {
-    if (!overview || overview.income_paise <= 0) return null;
-    const surplus = overview.income_paise + overview.expense_paise;
-    return Math.round((surplus / overview.income_paise) * 1000) / 10;
-  }, [overview]);
-
-  const netPeerDues = useMemo(() => {
-    if (!overview) return null;
-    const rec = overview.peer_receivables_paise ?? 0;
-    const pay = overview.peer_payables_paise ?? 0;
-    if (rec === 0 && pay === 0) return null;
-    return rec - pay;
-  }, [overview]);
-
-  // Transform timeline points from paise to rupees for charting
-  // Liabilities are kept strictly in accordance with PRD §F8 View 4: bank overdrafts + net peer payables
+  // Transform timeline points from paise to rupees for plotting while keeping
+  // exact integer paise fields for tooltips.
+  // Liabilities follow PRD §F8 View 4: bank overdrafts + net peer payables.
   const chartData = useMemo(() => {
     return points.map((p) => {
+      const bankCashPaise = Math.max(0, p.bank_cash_paise);
       return {
         date: p.date,
         net_worth: p.net_worth_paise / 100,
-        bank_cash: Math.max(0, p.bank_cash_paise) / 100,
+        bank_cash: bankCashPaise / 100,
         indian_mf: p.indian_mf_paise / 100,
         indian_equity: p.indian_equity_paise / 100,
         us_equity: p.us_equity_paise / 100,
@@ -213,10 +316,35 @@ export function NetWorthCard({
         gold: p.gold_paise / 100,
         peer_receivables: p.peer_receivables_paise / 100,
         raw_net_worth_paise: p.net_worth_paise,
+        raw_bank_cash_paise: bankCashPaise,
+        raw_indian_mf_paise: p.indian_mf_paise,
+        raw_indian_equity_paise: p.indian_equity_paise,
+        raw_us_equity_paise: p.us_equity_paise,
+        raw_debt_fd_paise: p.debt_fd_paise,
+        raw_gold_paise: p.gold_paise,
+        raw_peer_receivables_paise: p.peer_receivables_paise,
         liabilities: -(p.liabilities_paise / 100),
         raw_liabilities_paise: p.liabilities_paise,
       };
     });
+  }, [points]);
+
+  // Treat all-zero timeline series the same as an empty timeline.
+  const hasTimelineData = useMemo(() => {
+    return points.some(
+      (p) =>
+        p.net_worth_paise !== 0 ||
+        p.assets_paise !== 0 ||
+        p.liabilities_paise !== 0 ||
+        p.bank_cash_paise !== 0 ||
+        p.indian_mf_paise !== 0 ||
+        p.indian_equity_paise !== 0 ||
+        p.us_equity_paise !== 0 ||
+        p.debt_fd_paise !== 0 ||
+        p.gold_paise !== 0 ||
+        p.peer_receivables_paise !== 0 ||
+        p.peer_payables_paise !== 0,
+    );
   }, [points]);
 
   // Omit liability overlay line if all values in selected range are 0
@@ -230,14 +358,73 @@ export function NetWorthCard({
     return Math.max(...chartData.map((d) => d.net_worth));
   }, [chartData]);
 
+  const maxGrossAssetsRupees = useMemo(() => {
+    if (chartData.length === 0) return 0;
+    return Math.max(
+      ...chartData.map(
+        (d) =>
+          d.bank_cash +
+          d.indian_mf +
+          d.indian_equity +
+          d.us_equity +
+          d.debt_fd +
+          d.gold +
+          d.peer_receivables,
+      ),
+    );
+  }, [chartData]);
+
   const activeMilestones = useMemo(() => {
     return MILESTONES.filter(
-      (m) => m.value <= maxNetWorthRupees * 1.35 || (maxNetWorthRupees > 0 && m.value <= maxNetWorthRupees),
+      (m) =>
+        m.value <= maxNetWorthRupees * 1.35 ||
+        (maxNetWorthRupees > 0 && m.value <= maxNetWorthRupees),
     );
   }, [maxNetWorthRupees]);
 
   const yAxisConfig = useMemo(() => {
+    const upperDataMax =
+      effectiveComposition === "breakdown"
+        ? Math.max(maxNetWorthRupees, maxGrossAssetsRupees)
+        : maxNetWorthRupees;
+    const maxMilestone = activeMilestones.reduce(
+      (max, m) => Math.max(max, m.value),
+      0,
+    );
+    // Keep >= 15% headroom above the highest active milestone so lines/labels
+    // (such as ₹10L) never collide with the top chart edge.
+    const upperTarget = Math.max(upperDataMax, maxMilestone * 1.15);
+
     if (effectiveComposition === "total") {
+      if (upperTarget <= 0) {
+        return {
+          domain: [(dataMin: number) => Math.min(0, dataMin), "auto"] as [
+            (dataMin: number) => number,
+            string,
+          ],
+          ticks: undefined,
+        };
+      }
+      const { ticks, yMax } = getNiceTicks(upperTarget, 4);
+      const minNetWorth = chartData.reduce(
+        (min, d) => Math.min(min, d.net_worth),
+        0,
+      );
+      if (minNetWorth < 0) {
+        return {
+          domain: [minNetWorth * 1.15, yMax] as [number, number],
+          ticks: undefined,
+        };
+      }
+      return {
+        domain: [0, yMax] as [number, number],
+        ticks,
+      };
+    }
+
+    // Breakdown mode: stacked assets plus optional liabilities line
+    const minLiab = chartData.reduce((min, d) => Math.min(min, d.liabilities), 0);
+    if (upperTarget <= 0 && (!hasLiabilities || minLiab >= 0)) {
       return {
         domain: [(dataMin: number) => Math.min(0, dataMin), "auto"] as [
           (dataMin: number) => number,
@@ -247,26 +434,28 @@ export function NetWorthCard({
       };
     }
 
-    // Breakdown mode: liabilities line may be visible
-    const minLiab = chartData.reduce((min, d) => Math.min(min, d.liabilities), 0);
+    const { ticks, yMax } = getNiceTicks(Math.max(1, upperTarget), 4);
     if (!hasLiabilities || minLiab >= 0) {
       return {
-        domain: [(dataMin: number) => Math.min(0, dataMin), "auto"] as [
-          (dataMin: number) => number,
-          string,
-        ],
-        ticks: undefined,
+        domain: [0, yMax] as [number, number],
+        ticks,
       };
     }
 
     // Has negative liabilities in breakdown mode: clamp domain so -2k doesn't create a -6.0L floor
-    const { ticks, yMax } = getNiceTicks(maxNetWorthRupees, 4);
     const yMin = minLiab * 1.2;
     return {
       domain: [yMin, yMax] as [number, number],
       ticks,
     };
-  }, [chartData, effectiveComposition, hasLiabilities, maxNetWorthRupees]);
+  }, [
+    activeMilestones,
+    chartData,
+    effectiveComposition,
+    hasLiabilities,
+    maxGrossAssetsRupees,
+    maxNetWorthRupees,
+  ]);
 
   const nwPaise = summary?.net_worth_paise ?? 0;
   const assetsPaise = summary?.assets_paise ?? 0;
@@ -276,68 +465,71 @@ export function NetWorthCard({
   const delta1yPaise = summary?.delta_1y_paise ?? 0;
   const delta1yPct = summary?.delta_1y_pct;
 
-  // Shared Headline Stats Content
+  // Shared Headline Stats Content (standalone shows scalar + deltas; embedded
+  // omits duplicate Net Worth scalars, Savings Rate, and Khata pill per PRD §F8).
   const headlineStats = (
     <div>
-      <div className="flex flex-wrap items-baseline gap-3">
-        <div
-          className="text-[32px] font-bold tracking-tight text-foreground sm:text-[36px]"
-          style={{ fontVariantNumeric: "tabular-nums lining-nums" }}
-        >
-          {summary ? (
-            <Sensitive>
-              {nwPaise < 0 ? "−" : ""}
-              {formatINR(Math.abs(nwPaise))}
-            </Sensitive>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          )}
-        </div>
-
-        {/* 30-Day Delta Pill */}
-        {summary && delta30dPaise !== 0 ? (
+      {!embedded ? (
+        <div className="flex flex-wrap items-baseline gap-3">
           <div
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium",
-              delta30dPaise >= 0
-                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                : "bg-rose-500/10 text-rose-600 dark:text-rose-400",
-            )}
+            className="text-[32px] font-bold tracking-tight text-foreground sm:text-[36px]"
+            style={{ fontVariantNumeric: "tabular-nums lining-nums" }}
           >
-            {delta30dPaise >= 0 ? (
-              <TrendingUpIcon className="h-3 w-3" />
+            {summary ? (
+              <Sensitive>
+                {nwPaise < 0 ? "−" : ""}
+                {formatINR(Math.abs(nwPaise))}
+              </Sensitive>
             ) : (
-              <TrendingDownIcon className="h-3 w-3" />
+              <span className="text-muted-foreground">—</span>
             )}
-            <Sensitive>
-              {delta30dPaise > 0 ? "+" : "−"}
-              {formatINR(Math.abs(delta30dPaise))}
-            </Sensitive>
-            {delta30dPct !== null && delta30dPct !== undefined && (
-              <span>({delta30dPct > 0 ? "+" : ""}{delta30dPct}%)</span>
-            )}
-            <span className="text-muted-foreground/80 font-normal">30d</span>
           </div>
-        ) : null}
 
-        {/* 1-Year Delta Pill */}
-        {summary && delta1yPaise !== 0 ? (
-          <div className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
-            <span>1y:</span>
-            <Sensitive>
-              {delta1yPaise > 0 ? "+" : "−"}
-              {formatINR(Math.abs(delta1yPaise))}
-            </Sensitive>
-            {delta1yPct !== null && delta1yPct !== undefined && (
-              <span>({delta1yPct > 0 ? "+" : ""}{delta1yPct}%)</span>
-            )}
-          </div>
-        ) : null}
-      </div>
+          {/* 30-Day Delta Pill */}
+          {summary && delta30dPaise !== 0 ? (
+            <div
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium",
+                delta30dPaise >= 0
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+              )}
+            >
+              {delta30dPaise >= 0 ? (
+                <TrendingUpIcon className="h-3 w-3" />
+              ) : (
+                <TrendingDownIcon className="h-3 w-3" />
+              )}
+              <Sensitive>
+                {delta30dPaise > 0 ? "+" : "−"}
+                {formatINR(Math.abs(delta30dPaise))}
+              </Sensitive>
+              {delta30dPct !== null && delta30dPct !== undefined && (
+                <span>({delta30dPct > 0 ? "+" : ""}{delta30dPct}%)</span>
+              )}
+              <span className="text-muted-foreground/80 font-normal">30d</span>
+            </div>
+          ) : null}
+
+          {/* 1-Year Delta Pill */}
+          {summary && delta1yPaise !== 0 ? (
+            <div className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
+              <span>1y:</span>
+              <Sensitive>
+                {delta1yPaise > 0 ? "+" : "−"}
+                {formatINR(Math.abs(delta1yPaise))}
+              </Sensitive>
+              {delta1yPct !== null && delta1yPct !== undefined && (
+                <span>({delta1yPct > 0 ? "+" : ""}{delta1yPct}%)</span>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Asset vs Liability Decomposition */}
       {summary ? (
-        <p className="mt-1 text-[12px] text-muted-foreground">
+        <p className={cn("text-[12px] text-muted-foreground", !embedded && "mt-1")}>
           Liquid Assets <Sensitive>{formatINR(summary.breakdown?.bank_cash_paise ?? assetsPaise)}</Sensitive>
           {" · "}
           Investments <Sensitive>
@@ -362,36 +554,6 @@ export function NetWorthCard({
             </>
           ) : null}
         </p>
-      ) : null}
-
-      {/* Executive Wealth Vitals Strip */}
-      {overview && (savingsRatePct !== null || netPeerDues !== null) ? (
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          {savingsRatePct !== null && (
-            <div className="inline-flex items-center gap-1 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              <span>Savings Rate:</span>
-              <span className="font-semibold">{savingsRatePct}%</span>
-            </div>
-          )}
-          {netPeerDues !== null && netPeerDues !== 0 && (
-            <Link
-              href="/friends"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:underline",
-                netPeerDues > 0
-                  ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-              )}
-            >
-              <span>Khata Dues:</span>
-              <span className="font-semibold font-mono">
-                <Sensitive>
-                  {netPeerDues > 0 ? "+" : "−"}{formatINR(Math.abs(netPeerDues))}
-                </Sensitive>
-              </span>
-            </Link>
-          )}
-        </div>
       ) : null}
 
       {overview && overview.fx_unavailable_count > 0 ? (
@@ -488,8 +650,10 @@ export function NetWorthCard({
       ) : null}
 
       <CardContent className={cn("pt-2", embedded && "px-4 pt-3")}>
-        {/* In embedded mode, render the headline stats cleanly at top of card content */}
-        {embedded ? <div className="mb-3">{headlineStats}</div> : null}
+        {/* In embedded mode, render decomposition & price warning above chart */}
+        {embedded && (summary || (overview && overview.fx_unavailable_count > 0)) ? (
+          <div className="mb-3">{headlineStats}</div>
+        ) : null}
 
         {timelineQuery.isPending ? (
           <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">
@@ -499,7 +663,7 @@ export function NetWorthCard({
           <div className="flex h-[280px] items-center justify-center text-sm text-neg">
             Unable to compute net worth timeline.
           </div>
-        ) : chartData.length === 0 ? (
+        ) : !hasTimelineData ? (
           <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">
             No historical account or investment records in this period.
           </div>
@@ -513,7 +677,7 @@ export function NetWorthCard({
           >
             <ComposedChart
               data={chartData}
-              margin={{ top: 12, right: 16, left: 0, bottom: 4 }}
+              margin={{ top: 16, right: 20, left: 0, bottom: 4 }}
             >
               <defs>
                 <linearGradient id="grad-net-worth" x1="0" y1="0" x2="0" y2="1">
@@ -560,23 +724,14 @@ export function NetWorthCard({
                 minTickGap={28}
                 interval="preserveStartEnd"
                 fontSize={11}
-                tickFormatter={(val: string) => {
-                  try {
-                    const d = new Date(val);
-                    if (effectiveRange === "1M" || effectiveRange === "6M") {
-                      return d.toLocaleDateString("en-IN", {
-                        day: "numeric",
-                        month: "short",
-                      });
-                    }
-                    return d.toLocaleDateString("en-IN", {
-                      month: "short",
-                      year: "2-digit",
-                    });
-                  } catch {
-                    return val;
-                  }
-                }}
+                tickFormatter={(val: string) =>
+                  formatAxisDate(
+                    val,
+                    effectiveRange === "1M" || effectiveRange === "6M"
+                      ? "day"
+                      : "month",
+                  )
+                }
               />
 
               <YAxis
@@ -586,7 +741,9 @@ export function NetWorthCard({
                 axisLine={false}
                 tickMargin={8}
                 fontSize={11}
-                tickFormatter={(val: number) => (hidden ? "••••" : compactINR(val * 100))}
+                tickFormatter={(val: number) =>
+                  hidden ? "••••" : compactINR(Math.round(val * 100))
+                }
               />
 
               {/* Milestone Guides */}
@@ -594,6 +751,7 @@ export function NetWorthCard({
                 <ReferenceLine
                   key={m.label}
                   y={m.value}
+                  ifOverflow="extendDomain"
                   stroke="#94a3b8"
                   strokeDasharray="4 4"
                   strokeOpacity={0.6}
@@ -602,7 +760,8 @@ export function NetWorthCard({
                       ? undefined
                       : {
                           value: m.label,
-                          position: "insideTopRight",
+                          position: "insideBottomRight",
+                          offset: 6,
                           fill: "#64748b",
                           fontSize: 10,
                         }
@@ -722,155 +881,52 @@ export function NetWorthCard({
               )}
 
               <ChartTooltip
-                content={({ active, payload }) => {
-                  if (!active || !payload || payload.length === 0) return null;
-                  const item = payload[0]?.payload;
-                  if (!item) return null;
-                  return (
-                    <div className="rounded-lg border bg-background/95 p-2.5 shadow-lg backdrop-blur-sm text-[12px]">
-                      <div className="font-semibold text-foreground pb-1 border-b border-border/40">
-                        {item.date}
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between gap-4 font-bold text-emerald-600 dark:text-emerald-400">
-                        <span>Net Worth:</span>
-                        <span>
-                          {hidden ? "••••" : formatINR(item.raw_net_worth_paise)}
-                        </span>
-                      </div>
-
-                      {item.raw_liabilities_paise > 0 && (
-                        <div className="mt-1 flex items-center justify-between gap-4 font-medium text-rose-500">
-                          <span className="flex items-center gap-1.5">
-                            <span className="h-2 w-2 rounded-full bg-[#f43f5e]" />
-                            Liabilities:
-                          </span>
-                          <span>
-                            {hidden ? "••••" : `−${formatINR(item.raw_liabilities_paise)}`}
-                          </span>
-                        </div>
-                      )}
-
-                      {effectiveComposition === "breakdown" ? (
-                        <div className="mt-1 flex flex-col gap-0.5 text-muted-foreground text-[11px] border-t border-border/30 pt-1">
-                          {item.bank_cash > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#0ea5e9]" />
-                                Cash & Bank:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.bank_cash * 100)}</span>
-                            </div>
-                          )}
-                          {item.indian_mf > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#8b5cf6]" />
-                                Mutual Funds:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.indian_mf * 100)}</span>
-                            </div>
-                          )}
-                          {item.indian_equity > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
-                                Equity:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.indian_equity * 100)}</span>
-                            </div>
-                          )}
-                          {item.us_equity > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#ec4899]" />
-                                US Stocks:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.us_equity * 100)}</span>
-                            </div>
-                          )}
-                          {item.debt_fd > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#64748b]" />
-                                Fixed Income:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.debt_fd * 100)}</span>
-                            </div>
-                          )}
-                          {item.gold > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#eab308]" />
-                                Gold:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.gold * 100)}</span>
-                            </div>
-                          )}
-                          {item.peer_receivables > 0 && (
-                            <div className="flex justify-between gap-3">
-                              <span className="flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full bg-[#14b8a6]" />
-                                Peer Receivables:
-                              </span>
-                              <span>{hidden ? "••••" : formatINR(item.peer_receivables * 100)}</span>
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                }}
+                content={({ active, payload }) => (
+                  <NetWorthTooltipContent
+                    active={active}
+                    payload={payload}
+                    composition={effectiveComposition}
+                    hidden={hidden}
+                  />
+                )}
               />
             </ComposedChart>
           </ChartContainer>
         )}
 
         {/* Legend */}
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-border/40 px-4 pt-3 text-[11px] text-muted-foreground">
-          {effectiveComposition === "total" ? (
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#10b981]" />
-              Net Worth
-            </span>
-          ) : (
-            <>
+        {!timelineQuery.isPending && !timelineQuery.isError && hasTimelineData ? (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 border-t border-border/40 px-4 pt-3 text-[11px] text-muted-foreground">
+            {effectiveComposition === "total" ? (
               <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#0ea5e9]" />
-                Cash & Bank
+                <span className="h-2 w-2 rounded-full bg-[#10b981]" />
+                Net Worth
               </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#8b5cf6]" />
-                Mutual Funds
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
-                Equity
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#ec4899]" />
-                US Stocks
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#64748b]" />
-                Fixed Income
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#eab308]" />
-                Gold
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#14b8a6]" />
-                Peer Receivables
-              </span>
-              {hasLiabilities && (
-                <span className="flex items-center gap-1.5 text-rose-500">
-                  <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#f43f5e]" />
-                  Liabilities
+            ) : (
+              <>
+                {ASSET_BREAKDOWN_SERIES.map((series) => (
+                  <span key={series.paiseKey} className="flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: series.color }}
+                    />
+                    {series.label}
+                  </span>
+                ))}
+                <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                  <span className="inline-block h-0.5 w-3 bg-[#10b981]" />
+                  Net Worth
                 </span>
-              )}
-            </>
-          )}
-        </div>
+                {hasLiabilities && (
+                  <span className="flex items-center gap-1.5 text-rose-500">
+                    <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-[#f43f5e]" />
+                    Liabilities
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );

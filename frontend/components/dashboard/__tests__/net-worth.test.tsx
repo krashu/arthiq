@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 
 import { server } from "@/tests/mocks/server";
 import { renderWithProviders, screen, waitFor } from "@/tests/helpers/test-utils";
-import { NetWorthCard } from "../net-worth-card";
+import { NetWorthCard, NetWorthTooltipContent } from "../net-worth-card";
 import { buildWaterfallChartData, CashflowWaterfallCard } from "../cashflow-waterfall-card";
 
 describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)", () => {
@@ -158,17 +158,22 @@ describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)",
 
     renderWithProviders(<CashflowWaterfallCard />, { initialBalanceHidden: false });
 
+    // Waterfall summary strip numbers (including Investments)
     expect(await screen.findByText("Cashflow Waterfall: Inflow to Wealth")).toBeInTheDocument();
     expect(await screen.findByText("₹1,00,000.00")).toBeInTheDocument(); // Income
     expect(screen.getByText("−₹40,000.00")).toBeInTheDocument(); // Living spend
+    expect(screen.getByText("Investments:")).toBeInTheDocument();
+    expect(screen.getByText("−₹35,000.00")).toBeInTheDocument(); // Investments
     expect(screen.getByText("₹20,000.00")).toBeInTheDocument(); // Liquid surplus
 
-    // Fiscal year toggle button exists and can be clicked
+    // Fiscal year toggle button exists and styled dropdown uses zero-padded FY labels
     const fyBtn = screen.getByRole("button", { name: /Fiscal \(FY\)/i });
     expect(fyBtn).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: /Calendar \(CY\)/i })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     await userEvent.click(fyBtn);
     expect(fyBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "FY 2026-27" })).toBeInTheDocument();
   });
 
   it("renders deficit waterfall with negative surplus correctly without clamping", async () => {
@@ -383,6 +388,242 @@ describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)",
       });
       expect(screen.queryByText("₹10L")).not.toBeInTheDocument();
       expect(screen.queryByText("₹25L")).not.toBeInTheDocument();
+    });
+
+    it("adds headroom above ₹10L when max net worth is just below ₹10L and delegates axis dates", async () => {
+      server.use(
+        http.get("*/api/v1/net-worth/summary", () => HttpResponse.json(mockSummary)),
+        http.get("*/api/v1/net-worth/timeline", () =>
+          HttpResponse.json({
+            range: "1Y",
+            interval: "monthly",
+            start_date: "2026-05-01",
+            end_date: "2026-06-01",
+            points: [
+              { ...mockTimelinePoints[0], net_worth_paise: 80000000, assets_paise: 85000000 },
+              { ...mockTimelinePoints[1], net_worth_paise: 85000000, assets_paise: 90000000 },
+            ],
+          }),
+        ),
+      );
+
+      const { container } = renderWithProviders(<NetWorthCard />, {
+        initialBalanceHidden: false,
+      });
+
+      expect(await screen.findByText("₹10L")).toBeInTheDocument();
+      // Y-axis top tick extends past ₹10L (₹15L) so the ₹10L line never collides with the top edge
+      const yTicks = Array.from(
+        container.querySelectorAll(".recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value"),
+      ).map((el) => el.textContent);
+      expect(yTicks).toContain("₹15.0L");
+      // X-axis delegates formatting to lib/format.ts ("May 26", "Jun 26")
+      expect(screen.getByText("May 26")).toBeInTheDocument();
+    });
+  });
+
+  describe("Chart craft, legends, empty states, and desktop labels", () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(280);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("includes Net Worth in Breakdown mode legend", async () => {
+      server.use(
+        http.get("*/api/v1/net-worth/summary", () => HttpResponse.json(mockSummary)),
+        http.get("*/api/v1/net-worth/timeline", () =>
+          HttpResponse.json({
+            range: "1Y",
+            interval: "daily",
+            start_date: "2026-05-01",
+            end_date: "2026-06-01",
+            points: mockTimelinePoints,
+          }),
+        ),
+      );
+
+      const { user } = renderWithProviders(<NetWorthCard />, {
+        initialBalanceHidden: false,
+      });
+
+      await user.click(screen.getByRole("button", { name: "Breakdown" }));
+      expect(await screen.findByText("Cash & Bank")).toBeInTheDocument();
+      expect(screen.getByText("Net Worth")).toBeInTheDocument();
+      expect(screen.getByText("Liabilities")).toBeInTheDocument();
+    });
+
+    it("treats all-zero NetWorthCard timeline points as an empty state", async () => {
+      const zeroPoint = {
+        date: "2026-05-01",
+        net_worth_paise: 0,
+        assets_paise: 0,
+        liabilities_paise: 0,
+        bank_cash_paise: 0,
+        indian_equity_paise: 0,
+        indian_mf_paise: 0,
+        us_equity_paise: 0,
+        debt_fd_paise: 0,
+        gold_paise: 0,
+        peer_receivables_paise: 0,
+        peer_payables_paise: 0,
+      };
+      server.use(
+        http.get("*/api/v1/net-worth/summary", () => HttpResponse.json(mockSummary)),
+        http.get("*/api/v1/net-worth/timeline", () =>
+          HttpResponse.json({
+            range: "1Y",
+            interval: "monthly",
+            start_date: "2026-05-01",
+            end_date: "2026-06-01",
+            points: [zeroPoint, { ...zeroPoint, date: "2026-06-01" }],
+          }),
+        ),
+      );
+
+      renderWithProviders(<NetWorthCard />, { initialBalanceHidden: false });
+
+      expect(
+        await screen.findByText("No historical account or investment records in this period."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Net Worth")).not.toBeInTheDocument();
+    });
+
+    it("treats all-zero CashflowWaterfallCard steps as an empty state", async () => {
+      server.use(
+        http.get("*/api/v1/dashboards/available-years", () =>
+          HttpResponse.json({ years: [2026] }),
+        ),
+        http.get("*/api/v1/dashboards/cashflow-waterfall", () =>
+          HttpResponse.json({
+            year: 2026,
+            year_type: "calendar",
+            start_date: "2026-01-01",
+            end_date: "2026-12-31",
+            gross_income_paise: 0,
+            excluded_income_paise: 0,
+            total_living_expenses_paise: 0,
+            excluded_spend_paise: 0,
+            expense_categories: [],
+            peer_net_paise: 0,
+            investment_transfers_paise: 0,
+            net_liquid_surplus_paise: 0,
+            steps: [
+              { step_index: 1, label: "Gross Income", amount_paise: 0, cumulative_paise: 0, kind: "income", display_color: "#10b981" },
+              { step_index: 2, label: "Net Liquid Surplus", amount_paise: 0, cumulative_paise: 0, kind: "surplus", display_color: "#06b6d4" },
+            ],
+          }),
+        ),
+      );
+
+      renderWithProviders(<CashflowWaterfallCard />, { initialBalanceHidden: false });
+
+      expect(
+        await screen.findByText("No income or spending records found for this year."),
+      ).toBeInTheDocument();
+    });
+
+    it("widens CashflowWaterfallCard YAxis on desktop so long category labels do not truncate", async () => {
+      vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+        matches: query.includes("min-width: 768px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+
+      server.use(
+        http.get("*/api/v1/dashboards/available-years", () =>
+          HttpResponse.json({ years: [2026] }),
+        ),
+        http.get("*/api/v1/dashboards/cashflow-waterfall", () =>
+          HttpResponse.json({
+            year: 2026,
+            year_type: "calendar",
+            start_date: "2026-01-01",
+            end_date: "2026-12-31",
+            gross_income_paise: 12000000,
+            excluded_income_paise: 2000000,
+            total_living_expenses_paise: -3000000,
+            excluded_spend_paise: -500000,
+            expense_categories: [],
+            peer_net_paise: 0,
+            investment_transfers_paise: -2500000,
+            net_liquid_surplus_paise: 8000000,
+            steps: [
+              { step_index: 1, label: "Gross Income", amount_paise: 12000000, cumulative_paise: 12000000, kind: "income", display_color: "#10b981" },
+              { step_index: 2, label: "Capital Inflows & Redemptions", amount_paise: 2000000, cumulative_paise: 14000000, kind: "excluded_income", display_color: "#0e9488" },
+              { step_index: 3, label: "Household & Utilities", amount_paise: -3000000, cumulative_paise: 11000000, kind: "expense", display_color: "#ef4444" },
+              { step_index: 4, label: "Taxes & Excluded Outflows", amount_paise: -500000, cumulative_paise: 10500000, kind: "excluded_spend", display_color: "#0e9488" },
+              { step_index: 5, label: "Investment Additions", amount_paise: -2500000, cumulative_paise: 8000000, kind: "investment", display_color: "#3b82f6" },
+              { step_index: 6, label: "Net Liquid Surplus", amount_paise: 8000000, cumulative_paise: 8000000, kind: "surplus", display_color: "#06b6d4" },
+            ],
+          }),
+        ),
+      );
+
+      renderWithProviders(<CashflowWaterfallCard />, {
+        initialBalanceHidden: false,
+      });
+
+      const expectUntruncatedTick = async (label: string) => {
+        const matches = await screen.findAllByText(label);
+        expect(matches.some((el) => el.tagName.toLowerCase() === "text")).toBe(true);
+      };
+
+      await expectUntruncatedTick("Capital Inflows & Redemptions");
+      await expectUntruncatedTick("Taxes & Excluded Outflows");
+      await expectUntruncatedTick("Household & Utilities");
+      await expectUntruncatedTick("Investment Additions");
+      expect(screen.getByText("Investments:")).toBeInTheDocument();
+      expect(screen.getByText("−₹25,000.00")).toBeInTheDocument();
+    });
+
+    it("formats NetWorthTooltipContent dates via lib/format and uses integer paise fields", () => {
+      const point = {
+        date: "2026-05-01",
+        raw_net_worth_paise: 19574514,
+        raw_liabilities_paise: 250050,
+        raw_bank_cash_paise: 5000014,
+        raw_indian_mf_paise: 14824550,
+        raw_indian_equity_paise: 0,
+        raw_us_equity_paise: 0,
+        raw_debt_fd_paise: 0,
+        raw_gold_paise: 0,
+        raw_peer_receivables_paise: 0,
+      };
+
+      const { rerender } = renderWithProviders(
+        <NetWorthTooltipContent
+          active={true}
+          payload={[{ payload: point }]}
+          composition="breakdown"
+          hidden={false}
+        />,
+      );
+
+      expect(screen.getByText("1 May 2026")).toBeInTheDocument();
+      expect(screen.getByText("₹1,95,745.14")).toBeInTheDocument();
+      expect(screen.getByText("−₹2,500.50")).toBeInTheDocument();
+      expect(screen.getByText("₹50,000.14")).toBeInTheDocument();
+      expect(screen.getByText("₹1,48,245.50")).toBeInTheDocument();
+
+      rerender(
+        <NetWorthTooltipContent
+          active={true}
+          payload={[{ payload: point }]}
+          composition="breakdown"
+          hidden={true}
+        />,
+      );
+      expect(screen.queryByText("₹1,95,745.14")).not.toBeInTheDocument();
+      expect(screen.getAllByText("••••").length).toBeGreaterThan(0);
     });
   });
 });

@@ -71,6 +71,17 @@ export function taxYearLabel(fy: number): string {
   return `FY ${fy}-${yy(fy + 1)} (AY ${fy + 1}-${yy(fy + 2)})`;
 }
 
+/** Display label for a cashflow waterfall year: `"FY 2026-27"` (zero-padded
+ *  2-digit end year) in fiscal mode, or `"2026"` in calendar mode. */
+export function waterfallYearLabel(
+  year: number,
+  yearType: "calendar" | "fiscal",
+): string {
+  if (yearType === "calendar") return String(year);
+  const endYY = String((year + 1) % 100).padStart(2, "0");
+  return `FY ${year}-${endYY}`;
+}
+
 /** Inclusive `[start, end]` `YYYY-MM-DD` bounds: 1 Jan - 31 Dec for a year (the
  * span the backend's dashboards `?year=` covers), first to last day for a month. One helper for every chart call site, so no chart can ask
  * for a different year span than the dashboards' `?year=`. */

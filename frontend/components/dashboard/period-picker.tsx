@@ -47,12 +47,14 @@ export function PeriodPicker({
   onChange,
   allowMonth = true,
   yearLabel = (y) => periodLabel({ year: y }),
+  align = "start",
 }: {
   period: Period;
   availableYears: number[];
   onChange: (next: Period) => void;
   allowMonth?: boolean;
   yearLabel?: (year: number) => string;
+  align?: "start" | "center" | "end";
 }) {
   const year = period.year;
   return (
@@ -64,7 +66,7 @@ export function PeriodPicker({
             <IconChevronDown className="size-3 opacity-70" />
           </Pill>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-72 w-36">
+        <DropdownMenuContent align={align} className="max-h-72 w-36">
           {availableYears.map((yr) => (
             <DropdownMenuItem
               key={yr}
@@ -86,7 +88,7 @@ export function PeriodPicker({
               <IconChevronDown className="size-3 opacity-70" />
             </Pill>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-72 w-40">
+          <DropdownMenuContent align={align} className="max-h-72 w-40">
             <DropdownMenuItem onSelect={() => onChange({ year })}>
               <span className="text-muted-foreground">All months</span>
             </DropdownMenuItem>

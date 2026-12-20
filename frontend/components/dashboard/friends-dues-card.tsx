@@ -5,8 +5,7 @@
  *
  * Designed for actionable financial clarity:
  * 1. Shows actionable pending dues ("To Collect" receivables / "To Pay" payables).
- * 2. If fronted spending exists in the period, shows a subtle Net Personal Spend note.
- * 3. ZERO-STATE AUTO-COLLAPSE: If there are no outstanding dues and no fronted spend,
+ * 2. ZERO-STATE AUTO-COLLAPSE: If there are no outstanding dues,
  *    this component returns null so it never clutters the executive overview.
  *
  * All financial amounts are wrapped with <Sensitive>.
@@ -15,17 +14,13 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
-import { getPeerSummary, type OverviewResponse } from "@/lib/api/client";
+import { getPeerSummary } from "@/lib/api/client";
 import { formatINR } from "@/lib/format";
 import { Sensitive } from "@/components/balance-visibility";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { IconChevronRight, IconUsers } from "@/components/icons";
 
-export type FriendsDuesCardProps = {
-  overview?: OverviewResponse;
-};
-
-export function FriendsDuesCard({ overview }: FriendsDuesCardProps) {
+export function FriendsDuesCard() {
   const summaryQuery = useQuery({
     queryKey: ["friends", "summary"],
     queryFn: getPeerSummary,
@@ -34,15 +29,12 @@ export function FriendsDuesCard({ overview }: FriendsDuesCardProps) {
   const summary = summaryQuery.data;
   const receivablePaise = summary?.total_receivable_paise ?? 0;
   const payablePaise = summary?.total_payable_paise ?? 0;
-  const frontedPeerPaise = overview?.fronted_peer_entries_paise ?? 0;
-  const netPersonalSpendPaise = overview?.net_personal_spend_paise ?? 0;
 
-  // Zero-State Auto-Collapse: If no dues and no fronted expenses in period,
+  // Zero-State Auto-Collapse: If no pending dues exist,
   // do not occupy valuable executive dashboard space.
   const hasDues = receivablePaise > 0 || payablePaise > 0;
-  const hasFronted = frontedPeerPaise > 0;
 
-  if (!hasDues && !hasFronted) {
+  if (!hasDues) {
     return null;
   }
 
@@ -97,23 +89,6 @@ export function FriendsDuesCard({ overview }: FriendsDuesCardProps) {
                 : "You are fully settled up with friends."}
             </p>
           </div>
-
-          {/* Tile 3: Net Personal Spend (if fronted spend exists) */}
-          {hasFronted ? (
-            <div className="col-span-2 flex flex-col justify-between rounded-md border border-border/50 bg-background/50 p-3">
-              <div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/80">
-                  Net Personal Spend
-                </span>
-                <div className="mt-1.5 text-[18px] font-semibold leading-none tracking-[-0.02em] tabular-nums font-mono text-foreground">
-                  <Sensitive>{formatINR(netPersonalSpendPaise)}</Sensitive>
-                </div>
-              </div>
-              <p className="mt-1.5 text-[11px] leading-tight text-muted-foreground">
-                <Sensitive>{formatINR(frontedPeerPaise)}</Sensitive> fronted for friends deducted from gross spend.
-              </p>
-            </div>
-          ) : null}
         </div>
       </div>
     </section>

@@ -8,7 +8,7 @@
  * - Tab 2: 🌊 Cashflow Waterfall (Horizontal annual conversion of cash inflows into living expenses, peer dues, investments, surplus)
  *
  * Implements a structured Two-Tier Header Layout:
- * - Top Tier: Deck Title & Radix Tab Selector + Portfolio Link
+ * - Top Tier: Deck Title & Radix Tab Selector + Tab-Contextual Analytics Link (/portfolio vs /spending)
  * - Sub-Tier Bar: Contextual controls (Total/Breakdown + Range for Net Worth; CY/FY + Year Picker for Waterfall)
  */
 
@@ -19,13 +19,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { NetWorthCard } from "@/components/dashboard/net-worth-card";
 import { CashflowWaterfallCard } from "@/components/dashboard/cashflow-waterfall-card";
+import { PeriodPicker } from "@/components/dashboard/period-picker";
 import { useAvailableYears } from "@/components/dashboard/use-available-years";
 import {
   type OverviewResponse,
   type TimelineRange,
   type YearType,
 } from "@/lib/api/client";
-import { currentYear } from "@/lib/period";
+import { currentYear, waterfallYearLabel } from "@/lib/period";
 import { cn } from "@/lib/utils";
 
 const RANGES: TimelineRange[] = ["1M", "6M", "1Y", "3Y", "5Y", "ALL"];
@@ -74,10 +75,14 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
           </TabsList>
 
           <Link
-            href="/portfolio"
+            href={activeTab === "waterfall" ? "/spending" : "/portfolio"}
             className="inline-flex items-center gap-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            <span>Portfolio analytics</span>
+            <span>
+              {activeTab === "waterfall"
+                ? "Category spending"
+                : "Portfolio analytics"}
+            </span>
             <span className="text-[12px]">↗</span>
           </Link>
         </div>
@@ -173,19 +178,16 @@ export function MacroWealthDeck({ overview }: MacroWealthDeckProps) {
                 </Button>
               </div>
 
-              {/* Right: Year Picker Dropdown */}
+              {/* Right: Styled Year Picker Dropdown */}
               <div className="flex items-center gap-2">
-                <select
-                  value={effectiveYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="h-7 rounded-md border border-input bg-background px-2 py-0.5 text-[11.5px] font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {yearsQuery.years.map((y) => (
-                    <option key={y} value={y}>
-                      {yearType === "fiscal" ? `FY ${y}-${(y + 1) % 100}` : y}
-                    </option>
-                  ))}
-                </select>
+                <PeriodPicker
+                  period={{ year: effectiveYear }}
+                  availableYears={yearsQuery.years}
+                  onChange={(p) => setSelectedYear(p.year)}
+                  allowMonth={false}
+                  align="end"
+                  yearLabel={(y) => waterfallYearLabel(y, yearType)}
+                />
               </div>
             </>
           )}

@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Overview } from "./overview";
-import { renderWithProviders, screen } from "@/tests/helpers/test-utils";
+import { renderWithProviders, screen, waitFor } from "@/tests/helpers/test-utils";
 import { mockCategories, mockTransactions } from "@/tests/mocks/handlers";
 import { server } from "@/tests/mocks/server";
 import type { HoldingRead } from "@/lib/api/client";
@@ -197,5 +197,178 @@ describe("Overview RecentActivity privacy masking", () => {
 
     expect(label.closest('[class*="blur-"]')).toBeNull();
     expect(sparkline.closest('[class*="blur-"]')).toBeNull();
+  });
+});
+
+describe("Overview Tier 3 layout and AccountsCard PeriodPicker scoping", () => {
+  const makeOverviewPayload = (year: string, ccSpendPaise: number) => ({
+    period: year,
+    net_worth_paise: 50000000,
+    portfolio_value_paise: 30000000,
+    fx_unavailable_count: 0,
+    income_paise: 20000000,
+    expense_paise: -700000,
+    net_paise: 19300000,
+    accounts: [
+      {
+        account_id: 1,
+        name: "HDFC Salary",
+        type: "bank" as const,
+        currency: "INR" as const,
+        balance_paise: 20000000,
+        spend_ytd_paise: null,
+        gross_spend_ytd_paise: null,
+        refund_ytd_paise: null,
+        cashback_ytd_paise: null,
+        archived: false,
+      },
+      {
+        account_id: 2,
+        name: "Axis Magnus CC",
+        type: "credit_card" as const,
+        currency: "INR" as const,
+        balance_paise: 0,
+        spend_ytd_paise: ccSpendPaise,
+        gross_spend_ytd_paise: ccSpendPaise,
+        refund_ytd_paise: 0,
+        cashback_ytd_paise: 0,
+        archived: false,
+      },
+    ],
+    gross_spend_paise: 700000,
+    fronted_peer_entries_paise: 0,
+    net_personal_spend_paise: 700000,
+    fronted_card_usage_paise: 0,
+    peer_receivables_paise: 0,
+    peer_payables_paise: 0,
+    excluded_income_paise: 0,
+    excluded_spend_paise: 0,
+    trailing_12m_avg_paise: 600000,
+    monthly_baseline_paise: 600000,
+  });
+
+  beforeEach(() => {
+    server.use(
+      http.get("*/api/v1/dashboards/available-years", () =>
+        HttpResponse.json({ years: [2026, 2025] }),
+      ),
+      http.get("*/api/v1/transactions", () => HttpResponse.json(mockTransactions)),
+      http.get("*/api/v1/holdings", () =>
+        HttpResponse.json({ holdings: [], total_current_value_inr_paise: 0 }),
+      ),
+      http.get("*/api/v1/categories", () => HttpResponse.json(mockCategories)),
+      http.get("*/api/v1/net-worth/summary", () =>
+        HttpResponse.json({
+          as_of: "2026-12-06",
+          net_worth_paise: 50000000,
+          assets_paise: 50000000,
+          liabilities_paise: 0,
+          delta_30d_paise: 0,
+          delta_30d_pct: 0,
+          delta_1y_paise: 0,
+          delta_1y_pct: 0,
+          breakdown: {
+            bank_cash_paise: 20000000,
+            indian_equity_paise: 30000000,
+            indian_mf_paise: 0,
+            us_equity_paise: 0,
+            debt_fd_paise: 0,
+            gold_paise: 0,
+            peer_receivables_paise: 0,
+            peer_payables_paise: 0,
+          },
+        }),
+      ),
+      http.get("*/api/v1/net-worth/timeline", () =>
+        HttpResponse.json({
+          range: "1Y",
+          interval: "monthly",
+          start_date: "2026-01-01",
+          end_date: "2026-12-06",
+          points: [],
+        }),
+      ),
+      http.get("*/api/v1/imports/pending", () => HttpResponse.json([])),
+      http.get("*/api/v1/dashboards/period-totals", () =>
+        HttpResponse.json({ expense_paise: -700000, income_paise: 20000000 }),
+      ),
+      http.get("*/api/v1/dashboards/spend-by-period", () =>
+        HttpResponse.json({
+          bucket: "week",
+          start: "2026-09-01",
+          end: "2026-12-06",
+          buckets: [{ period: "2026-W49", total_paise: -400000 }],
+          label_id: null,
+        }),
+      ),
+      http.get("*/api/v1/friends/summary", () =>
+        HttpResponse.json({
+          total_receivable_paise: 0,
+          total_payable_paise: 0,
+          net_balance_paise: 0,
+          active_contacts_count: 0,
+        }),
+      ),
+    );
+  });
+
+  it("places MacroWealthDeck full-width below the Tier 2 two-column grid", async () => {
+    server.use(
+      http.get("*/api/v1/dashboards/overview", () =>
+        HttpResponse.json(makeOverviewPayload("2026", -1500000)),
+      ),
+    );
+
+    renderWithProviders(<Overview />, { initialBalanceHidden: false });
+
+    const deck = await screen.findByRole("region", { name: "Macro Wealth Horizon" });
+    const activity = screen.getByRole("region", { name: "Recent Activity and Cashflow" });
+    const aside = screen.getByRole("complementary", { name: "Accounts and holdings overview" });
+
+    // Activity and aside share the Tier 2 two-column grid; MacroWealthDeck sits outside it.
+    expect(activity.parentElement).toBe(aside.parentElement);
+    expect(deck.parentElement).not.toBe(activity.parentElement);
+    expect(deck.parentElement).toBe(activity.parentElement?.parentElement);
+  });
+
+  it("scopes AccountsCard PeriodPicker to CC Spend with align='end' and keeps previous data on year change", async () => {
+    let release2025!: () => void;
+    const gate2025 = new Promise<void>((resolve) => {
+      release2025 = resolve;
+    });
+
+    server.use(
+      http.get("*/api/v1/dashboards/overview", async ({ request }) => {
+        const year = new URL(request.url).searchParams.get("year") ?? "2026";
+        if (year === "2025") {
+          await gate2025;
+          return HttpResponse.json(makeOverviewPayload("2025", -950000));
+        }
+        return HttpResponse.json(makeOverviewPayload("2026", -1500000));
+      }),
+    );
+
+    const { user } = renderWithProviders(<Overview />, {
+      initialBalanceHidden: false,
+    });
+
+    expect(await screen.findByText("HDFC Salary")).toBeInTheDocument();
+    expect(screen.getByText("CC Spend")).toBeInTheDocument();
+    expect(screen.getByText("₹15,000.00")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "2026" }));
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveAttribute("data-align", "end");
+
+    await user.click(screen.getByRole("menuitem", { name: "2025" }));
+
+    // placeholderData: keepPreviousData prevents flashing "Loading…" while 2025 is in flight
+    expect(screen.getByText("HDFC Salary")).toBeInTheDocument();
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+
+    release2025();
+    await waitFor(() => {
+      expect(screen.getByText("₹9,500.00")).toBeInTheDocument();
+    });
   });
 });

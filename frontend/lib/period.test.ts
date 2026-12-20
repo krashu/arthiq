@@ -8,6 +8,7 @@ import {
   periodRange,
   previousPeriod,
   taxYearLabel,
+  waterfallYearLabel,
 } from "@/lib/period";
 
 describe("periodKey", () => {
@@ -127,5 +128,14 @@ describe("taxYearLabel", () => {
     expect(taxYearLabel(2026)).toBe("Tax year 2026-27");
     expect(taxYearLabel(2027)).toBe("Tax year 2027-28");
     expect(taxYearLabel(2025)).toBe("FY 2025-26 (AY 2026-27)");
+  });
+});
+
+describe("waterfallYearLabel", () => {
+  it("formats calendar years plainly and zero-pads 2-digit FY end years", () => {
+    expect(waterfallYearLabel(2026, "calendar")).toBe("2026");
+    expect(waterfallYearLabel(2026, "fiscal")).toBe("FY 2026-27");
+    expect(waterfallYearLabel(2008, "fiscal")).toBe("FY 2008-09");
+    expect(waterfallYearLabel(2099, "fiscal")).toBe("FY 2099-00");
   });
 });

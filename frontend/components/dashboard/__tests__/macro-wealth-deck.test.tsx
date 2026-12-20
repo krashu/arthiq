@@ -4,9 +4,31 @@ import userEvent from "@testing-library/user-event";
 
 import { server } from "@/tests/mocks/server";
 import { renderWithProviders, screen, waitFor } from "@/tests/helpers/test-utils";
+import type { OverviewResponse } from "@/lib/api/client";
 import { MacroWealthDeck } from "../macro-wealth-deck";
 
 describe("MacroWealthDeck (frontend/components/dashboard)", () => {
+  const mockOverview: OverviewResponse = {
+    period: "2026",
+    net_worth_paise: 125000000,
+    portfolio_value_paise: 85000000,
+    fx_unavailable_count: 1,
+    income_paise: 15000000,
+    expense_paise: -6000000,
+    net_paise: 9000000,
+    accounts: [],
+    gross_spend_paise: 6000000,
+    fronted_peer_entries_paise: 0,
+    net_personal_spend_paise: 6000000,
+    fronted_card_usage_paise: 0,
+    peer_receivables_paise: 300000,
+    peer_payables_paise: 100000,
+    excluded_income_paise: 0,
+    excluded_spend_paise: 0,
+    trailing_12m_avg_paise: 5000000,
+    monthly_baseline_paise: 5000000,
+  };
+
   const mockSummary = {
     as_of: "2026-06-01",
     net_worth_paise: 125000000,
@@ -103,13 +125,15 @@ describe("MacroWealthDeck (frontend/components/dashboard)", () => {
       ),
     );
 
-    renderWithProviders(<MacroWealthDeck />, { initialBalanceHidden: false });
+    renderWithProviders(<MacroWealthDeck overview={mockOverview} />, {
+      initialBalanceHidden: false,
+    });
 
     // Tier-1: Primary deck selector tabs
     expect(screen.getByRole("tab", { name: /Net Worth Trajectory/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Cashflow Waterfall/i })).toBeInTheDocument();
 
-    // Portfolio link in top tier
+    // Portfolio link in top tier when Trajectory tab is active
     expect(screen.getByRole("link", { name: /Portfolio analytics/i })).toHaveAttribute("href", "/portfolio");
 
     // Tier-2 sub-row controls for Net Worth
@@ -118,12 +142,19 @@ describe("MacroWealthDeck (frontend/components/dashboard)", () => {
     expect(screen.getByRole("button", { name: "1M" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "1Y" })).toBeInTheDocument();
 
-    // Embedded child card should NOT render duplicate outer title
+    // Embedded child card should NOT render duplicate outer title, duplicate Net Worth scalars,
+    // Savings Rate, or Khata pill (PRD §F8)
     expect(screen.queryByText("Net Worth Timeline & Wealth Trajectory")).not.toBeInTheDocument();
+    const summaryLine = await screen.findByText(/Liquid Assets/);
+    expect(summaryLine).toHaveTextContent("₹4,00,000.00");
+    expect(summaryLine).toHaveTextContent("₹9,00,000.00");
+    expect(summaryLine).toHaveTextContent("−₹50,000.00");
+    expect(screen.getByText(/Excludes 1 holding with no price/)).toBeInTheDocument();
 
-    // But headline metrics SHOULD be present
-    expect(await screen.findByText("₹12,50,000.00")).toBeInTheDocument();
-    expect(await screen.findByText("+₹50,000.00")).toBeInTheDocument();
+    expect(screen.queryByText("₹12,50,000.00")).not.toBeInTheDocument();
+    expect(screen.queryByText("+₹50,000.00")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Savings Rate/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Khata Dues/i)).not.toBeInTheDocument();
   });
 
   it("toggles between Total and Breakdown view composition", async () => {
@@ -182,27 +213,43 @@ describe("MacroWealthDeck (frontend/components/dashboard)", () => {
         }),
       ),
       http.get("*/api/v1/dashboards/available-years", () =>
-        HttpResponse.json({ years: [2026, 2025] }),
+        HttpResponse.json({ years: [2026, 2008] }),
       ),
       http.get("*/api/v1/dashboards/cashflow-waterfall", () =>
         HttpResponse.json(mockWaterfall),
       ),
     );
 
-    renderWithProviders(<MacroWealthDeck />, { initialBalanceHidden: false });
+    const { user } = renderWithProviders(<MacroWealthDeck />, {
+      initialBalanceHidden: false,
+    });
 
     // Click Cashflow Waterfall tab
     const waterfallTab = screen.getByRole("tab", { name: /Cashflow Waterfall/i });
-    await userEvent.click(waterfallTab);
+    await user.click(waterfallTab);
 
-    // Tier-2 controls now show CY/FY and Year selector
+    // Header link switches contextually from /portfolio to /spending
+    expect(screen.queryByRole("link", { name: /Portfolio analytics/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Category spending/i })).toHaveAttribute("href", "/spending");
+
+    // Tier-2 controls now show CY/FY and styled Year dropdown (no native <select> combobox)
     const cyBtn = await screen.findByRole("button", { name: "Calendar (CY)" });
     const fyBtn = screen.getByRole("button", { name: "Fiscal (FY)" });
     expect(cyBtn).toBeInTheDocument();
     expect(cyBtn).toHaveAttribute("aria-pressed", "true");
     expect(fyBtn).toBeInTheDocument();
     expect(fyBtn).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("combobox")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2026" })).toBeInTheDocument();
+
+    // Switch to FY and verify zero-padded 2-digit FY labels (padStart(2, "0"))
+    await user.click(fyBtn);
+    const fyTrigger = screen.getByRole("button", { name: "FY 2026-27" });
+    await user.click(fyTrigger);
+    const menu = await screen.findByRole("menu");
+    expect(menu).toHaveAttribute("data-align", "end");
+    expect(screen.getByRole("menuitem", { name: "FY 2008-09" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     // Range buttons from trajectory should no longer be visible
     expect(screen.queryByRole("button", { name: "1M" })).not.toBeInTheDocument();
@@ -210,9 +257,11 @@ describe("MacroWealthDeck (frontend/components/dashboard)", () => {
     // Duplicate waterfall title should NOT be present (embedded suppression)
     expect(screen.queryByText("Cashflow Waterfall: Inflow to Wealth")).not.toBeInTheDocument();
 
-    // Waterfall summary strip numbers should be present
+    // Waterfall summary strip numbers (including Investments) should be present
     expect(await screen.findByText("₹1,00,000.00")).toBeInTheDocument();
     expect(screen.getByText("−₹40,000.00")).toBeInTheDocument();
+    expect(screen.getByText("Investments:")).toBeInTheDocument();
+    expect(screen.getByText("−₹35,000.00")).toBeInTheDocument();
   });
 
   it("respects privacy mode balance masking across deck views", async () => {
@@ -237,10 +286,11 @@ describe("MacroWealthDeck (frontend/components/dashboard)", () => {
 
     const { container } = renderWithProviders(<MacroWealthDeck />, { initialBalanceHidden: true });
 
-    // Verify masked bullets appear and raw headline net worth is hidden
+    // Verify masked bullets appear and raw decomposition amounts are hidden
     await waitFor(() => {
       expect(screen.getAllByText("••••").length).toBeGreaterThan(0);
     });
+    expect(screen.queryByText("₹4,00,000.00")).not.toBeInTheDocument();
     expect(screen.queryByText("₹12,50,000.00")).not.toBeInTheDocument();
 
     // Verify ChartContainer has blur-sm and pointer-events-none applied

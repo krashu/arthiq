@@ -5,6 +5,20 @@ export function toLocalYMD(d: Date): string {
   ).padStart(2, "0")}`;
 }
 
+/**
+ * Parse a date-only `"YYYY-MM-DD"` string into a local calendar `Date`
+ * (`new Date(y, m - 1, d)`). Prevents `new Date("2026-05-01")` from parsing as
+ * UTC midnight and shifting backward a day in negative-UTC timezones. Strings
+ * carrying a time component fall back to `new Date(ymd)`.
+ */
+export function parseLocalYMD(ymd: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (match) {
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  }
+  return new Date(ymd);
+}
+
 /** First-of-month Date for the current local month. Shared by the /spending
  * spend-by-category stepper and the /expenses month filter so both anchor to
  * the same "current month" (and the same query cache shape). */
