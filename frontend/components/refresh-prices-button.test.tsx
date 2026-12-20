@@ -270,4 +270,46 @@ describe("RefreshPricesButton (components/refresh-prices-button.tsx)", () => {
       await waitFor(() => expect(holdingsInvalidations(spy)).toBeGreaterThan(0));
     });
   });
+
+  describe("compact mode", () => {
+    it("hides caption in sr-only, keeps button, and exposes status via title", async () => {
+      renderWithProviders(<RefreshPricesButton compact />);
+
+      const caption = await screen.findByText(/^Prices updated /);
+      expect(caption).toHaveClass("sr-only");
+      expect(caption).toBe(screen.getByRole("status"));
+      expect(refreshButton()).toHaveAttribute(
+        "title",
+        expect.stringMatching(/^Prices updated /),
+      );
+    });
+
+    it("returns null when mode is off", async () => {
+      serve([status({ mode: "off", next_slot_at: null, last_run: null })]);
+      renderWithProviders(<RefreshPricesButton compact />);
+
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: "Refresh prices" })).toBeNull(),
+      );
+      expect(screen.queryByText("Price refresh is off")).toBeNull();
+    });
+
+    it("surfaces start failure in sr-only status and button title", async () => {
+      serve([mockPriceStatus], () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      );
+      renderWithProviders(<RefreshPricesButton compact />);
+      await screen.findByText(/^Prices updated /);
+
+      fireEvent.click(refreshButton());
+
+      expect(
+        await screen.findByText("Couldn’t start a price refresh."),
+      ).toHaveClass("sr-only");
+      expect(refreshButton()).toHaveAttribute(
+        "title",
+        "Couldn’t start a price refresh.",
+      );
+    });
+  });
 });

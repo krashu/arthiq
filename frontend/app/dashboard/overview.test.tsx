@@ -1,10 +1,11 @@
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Overview } from "./overview";
-import { renderWithProviders, screen, waitFor } from "@/tests/helpers/test-utils";
+import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { mockCategories, mockTransactions } from "@/tests/mocks/handlers";
 import { server } from "@/tests/mocks/server";
-import type { HoldingRead } from "@/lib/api/client";
+import { buildTransaction } from "@/tests/helpers/factories";
+import type { HoldingRead, PortfolioSummaryResponse } from "@/lib/api/client";
 
 const baseHolding: HoldingRead = {
   instrument_id: 1,
@@ -370,5 +371,236 @@ describe("Overview Tier 3 layout and AccountsCard PeriodPicker scoping", () => {
     await waitFor(() => {
       expect(screen.getByText("₹9,500.00")).toBeInTheDocument();
     });
+  });
+});
+
+describe("Overview Phase 4 portfolio P&L/XIRR, links, transfer icon, and error handling", () => {
+  const richSummary: PortfolioSummaryResponse = {
+    current_value_paise: 10350000,
+    invested_paise: 8970000,
+    unrealized_pnl_paise: 1380000,
+    price_pnl_paise: 1110000,
+    fx_pnl_paise: 270000,
+    xirr: 0.182,
+    rate: 0.182,
+    return_type: "xirr",
+    hpr: 0.182,
+    duration_days: 420,
+    holdings_count: 1,
+    trade_priced_count: 0,
+    fx_unavailable_count: 0,
+    allocations: [{ asset_class: "indian_equity", value_paise: 10350000 }],
+    holding_xirr: [],
+  };
+
+  it("wires PortfolioSummary P&L/XIRR, honest freshness state, compact RefreshPricesButton, AccountRow links, transfer indicator, and net_paise", async () => {
+    const pricedHolding: HoldingRead = {
+      ...baseHolding,
+      price_source: "market",
+      nav_staleness_days: 0,
+    };
+
+    server.use(
+      http.get("*/api/v1/holdings", () =>
+        HttpResponse.json({ holdings: [pricedHolding] }),
+      ),
+      http.get("*/api/v1/portfolio/summary", () =>
+        HttpResponse.json(richSummary),
+      ),
+      http.get("*/api/v1/dashboards/overview", () =>
+        HttpResponse.json({
+          period: "2026",
+          net_worth_paise: 50000000,
+          portfolio_value_paise: 10350000,
+          fx_unavailable_count: 0,
+          income_paise: 20000000,
+          expense_paise: -700000,
+          net_paise: 19300000,
+          accounts: [
+            {
+              account_id: 42,
+              name: "HDFC Checking",
+              type: "bank",
+              currency: "INR",
+              balance_paise: 20000000,
+              spend_ytd_paise: null,
+              gross_spend_ytd_paise: null,
+              refund_ytd_paise: null,
+              cashback_ytd_paise: null,
+              archived: false,
+            },
+          ],
+          gross_spend_paise: 700000,
+          fronted_peer_entries_paise: 0,
+          net_personal_spend_paise: 700000,
+          fronted_card_usage_paise: 250000,
+          peer_receivables_paise: 0,
+          peer_payables_paise: 0,
+          excluded_income_paise: 0,
+          excluded_spend_paise: 0,
+          trailing_12m_avg_paise: 600000,
+          monthly_baseline_paise: 600000,
+        }),
+      ),
+      http.get("*/api/v1/dashboards/period-totals", () =>
+        HttpResponse.json({
+          start: "2026-12-01",
+          end: "2026-12-31",
+          income_paise: 100000,
+          expense_paise: 50000, // net-refund month
+          net_paise: 150000,
+          excluded_income_paise: 0,
+          excluded_spend_paise: 0,
+        }),
+      ),
+      http.get("*/api/v1/transactions", () =>
+        HttpResponse.json([
+          buildTransaction({
+            id: 99,
+            account_id: 42,
+            merchant_raw: "CC BILL TRANSFER",
+            transaction_type: "transfer",
+            category_id: null,
+            amount_paise: -500000,
+          }),
+          mockTransactions[0],
+        ]),
+      ),
+    );
+
+    renderWithProviders(<Overview />, { initialBalanceHidden: false });
+
+    // PortfolioCard P&L, XIRR, honest badge, compact RefreshPricesButton
+    expect(await screen.findByText("₹1,03,500.00")).toBeInTheDocument();
+    expect(screen.getByText("+₹13,800.00")).toBeInTheDocument();
+    expect(screen.getByText("(+15.4%)")).toBeInTheDocument();
+    expect(screen.getByText("+18.2%")).toBeInTheDocument();
+    expect(screen.queryByText(/AMFI NAV Live/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Synced 24 Jun/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh prices" })).toBeInTheDocument();
+
+    // AccountRow links to /expenses?account=42
+    expect(screen.getByRole("link", { name: /HDFC Checking/i })).toHaveAttribute(
+      "href",
+      "/expenses?account=42",
+    );
+
+    // FriendsDuesCard surfaces fronted_card_usage_paise
+    expect(screen.getByText("Card used by friends · 2026")).toBeInTheDocument();
+    expect(screen.getByText("₹2,500.00")).toBeInTheDocument();
+
+    // RecentActivity uses net_paise (+₹1,500.00) and distinguishes transfer rows
+    expect(screen.getByText("+₹1,500.00")).toBeInTheDocument();
+    expect(screen.getByLabelText("Transfer")).toBeInTheDocument();
+
+    // + Add transaction links to /expenses?add=1
+    const addLinks = screen.getAllByRole("link", { name: "+ Add transaction" });
+    expect(addLinks.length).toBeGreaterThanOrEqual(2);
+    for (const link of addLinks) {
+      expect(link).toHaveAttribute("href", "/expenses?add=1");
+    }
+  });
+
+  it("renders Link CTAs for AccountsCard and RecentActivity empty states and explicit errors on partial failures", async () => {
+    server.use(
+      http.get("*/api/v1/transactions", () => HttpResponse.json([])),
+      http.get("*/api/v1/dashboards/period-totals", () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      ),
+      http.get("*/api/v1/holdings", () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      ),
+      http.get("*/api/v1/portfolio/summary", () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      ),
+    );
+
+    renderWithProviders(<Overview />, { initialBalanceHidden: false });
+
+    expect(
+      await screen.findByRole("link", { name: "add one in Settings" }),
+    ).toHaveAttribute("href", "/settings/accounts");
+
+    const recentSection = screen.getByRole("region", {
+      name: "Recent Activity and Cashflow",
+    });
+    expect(
+      within(recentSection).getByRole("link", { name: "import a statement" }),
+    ).toHaveAttribute("href", "/imports/statements");
+    expect(
+      within(recentSection).getByRole("link", { name: "add a transaction" }),
+    ).toHaveAttribute("href", "/expenses?add=1");
+    expect(
+      within(recentSection).getByText(/Couldn’t load .* cashflow/),
+    ).toBeInTheDocument();
+
+    expect(
+      await screen.findByText("Couldn’t load holdings breakdown."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn’t load P&L and returns."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows HPR for <1y portfolio, hides compact RefreshPricesButton when mode=off, shows No holdings on global sync errors, and renders recent/velocity error states", async () => {
+    const hprSummary: PortfolioSummaryResponse = {
+      ...richSummary,
+      xirr: null,
+      rate: 0.084,
+      return_type: "hpr",
+      hpr: 0.084,
+      duration_days: 120,
+      holdings_count: 0,
+      allocations: [],
+    };
+
+    server.use(
+      http.get("*/api/v1/holdings", () => HttpResponse.json({ holdings: [] })),
+      http.get("*/api/v1/portfolio/summary", () => HttpResponse.json(hprSummary)),
+      http.get("*/api/v1/prices/status", () =>
+        HttpResponse.json({
+          mode: "off",
+          running: false,
+          next_slot_at: null,
+          refresh_available_at: null,
+          last_run: {
+            trigger: "boot",
+            started_at: "2026-06-24T06:00:01",
+            finished_at: "2026-06-24T06:00:09",
+            outcome: "failed",
+            keys_due: 1,
+            keys_fetched: 0,
+            rows_written: 0,
+            error_categories: ["network"],
+          },
+          instruments: [],
+        }),
+      ),
+      http.get("*/api/v1/transactions", () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      ),
+      http.get("*/api/v1/dashboards/spend-by-period", () =>
+        HttpResponse.json({ detail: "boom" }, { status: 500 }),
+      ),
+    );
+
+    renderWithProviders(<Overview />, { initialBalanceHidden: false });
+
+    expect(await screen.findByText("HPR")).toBeInTheDocument();
+    const rateEl = screen.getByText("+8.4%");
+    expect(rateEl).toHaveAttribute(
+      "title",
+      "Absolute return over 120d (holding < 1y)",
+    );
+    expect(screen.getByText("No holdings")).toBeInTheDocument();
+    expect(screen.queryByText("Sync issue")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Refresh prices" }),
+    ).not.toBeInTheDocument();
+
+    expect(
+      await screen.findByText("Couldn’t load recent activity."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("14w velocity unavailable")).toBeInTheDocument();
   });
 });

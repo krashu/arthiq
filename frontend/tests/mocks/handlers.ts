@@ -624,6 +624,116 @@ export const handlers = [
     });
   }),
 
+  http.get("*/api/v1/dashboards/available-years", () =>
+    HttpResponse.json({ years: [2026] }),
+  ),
+
+  http.get("*/api/v1/dashboards/period-totals", () =>
+    HttpResponse.json({
+      start: "2026-12-01",
+      end: "2026-12-31",
+      income_paise: 0,
+      expense_paise: 0,
+      net_paise: 0,
+      excluded_income_paise: 0,
+      excluded_spend_paise: 0,
+    }),
+  ),
+
+  http.get("*/api/v1/dashboards/spend-by-period", () =>
+    HttpResponse.json({
+      bucket: "week",
+      start: "2026-09-14",
+      end: "2026-12-20",
+      buckets: [],
+      label_id: null,
+    }),
+  ),
+
+  http.get("*/api/v1/dashboards/cashflow-waterfall", () =>
+    HttpResponse.json({
+      year: 2026,
+      year_type: "calendar",
+      start_date: "2026-01-01",
+      end_date: "2026-12-31",
+      gross_income_paise: 0,
+      excluded_income_paise: 0,
+      total_living_expenses_paise: 0,
+      excluded_spend_paise: 0,
+      expense_categories: [],
+      peer_net_paise: 0,
+      investment_transfers_paise: 0,
+      net_liquid_surplus_paise: 0,
+      steps: [],
+    }),
+  ),
+
+  http.get("*/api/v1/net-worth/summary", () =>
+    HttpResponse.json({
+      as_of: "2026-12-20",
+      net_worth_paise: 0,
+      assets_paise: 0,
+      liabilities_paise: 0,
+      delta_30d_paise: 0,
+      delta_30d_pct: null,
+      delta_1y_paise: 0,
+      delta_1y_pct: null,
+      breakdown: {
+        bank_cash_paise: 0,
+        indian_equity_paise: 0,
+        indian_mf_paise: 0,
+        us_equity_paise: 0,
+        debt_fd_paise: 0,
+        gold_paise: 0,
+        peer_receivables_paise: 0,
+        peer_payables_paise: 0,
+      },
+    }),
+  ),
+
+  http.get("*/api/v1/net-worth/timeline", () =>
+    HttpResponse.json({
+      range: "1Y",
+      interval: "monthly",
+      start_date: "2026-01-01",
+      end_date: "2026-12-20",
+      points: [],
+    }),
+  ),
+
+  http.get("*/api/v1/imports/pending", () => HttpResponse.json([])),
+
+  http.get("*/api/v1/friends/summary", () =>
+    HttpResponse.json({
+      total_receivable_paise: 0,
+      total_payable_paise: 0,
+      net_balance_paise: 0,
+      active_contacts_count: 0,
+    }),
+  ),
+
+  http.get("*/api/v1/holdings", () => HttpResponse.json({ holdings: [] })),
+
+  http.get("*/api/v1/portfolio/summary", () =>
+    HttpResponse.json({
+      current_value_paise: 0,
+      invested_paise: 0,
+      unrealized_pnl_paise: 0,
+      price_pnl_paise: 0,
+      fx_pnl_paise: 0,
+      xirr: null,
+      rate: null,
+      return_type: null,
+      hpr: null,
+      duration_days: null,
+      holdings_count: 0,
+      trade_priced_count: 0,
+      fx_unavailable_count: 0,
+      allocations: [],
+      holding_xirr: [],
+    }),
+  ),
+
   http.get("*/api/v1/dashboards/tagging-stats", () => {
     return HttpResponse.json({
       total_auto_tagged: 45,

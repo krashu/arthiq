@@ -1,17 +1,19 @@
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpensesBoard } from "./expenses-board";
 import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { server } from "@/tests/mocks/server";
 import { buildCategory, buildTransaction } from "@/tests/helpers/factories";
 
 let mockSearchParams = new URLSearchParams();
+const mockReplace = vi.fn();
 
 // Decouple from the board's header widgets (the month navigator, summary strip and filter
 // row): none is under test, and rendering them costs most of this file's run time.
 vi.mock("next/navigation", () => ({
   useSearchParams: () => mockSearchParams,
-  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/expenses",
+  useRouter: () => ({ push: vi.fn(), replace: mockReplace }),
 }));
 vi.mock("./filter-row", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./filter-row")>()),
@@ -57,6 +59,11 @@ async function correctSwiggyToGroceries(user: ReturnType<typeof renderWithProvid
 }
 
 describe("ExpensesBoard (app/expenses/expenses-board.tsx)", () => {
+  beforeEach(() => {
+    mockReplace.mockReset();
+    mockSearchParams = new URLSearchParams();
+  });
+
   it("offers to apply a category correction to recent rows of the same merchant", async () => {
     useBoardHandlers();
     const bulkBodies: unknown[] = [];
@@ -172,5 +179,26 @@ describe("ExpensesBoard (app/expenses/expenses-board.tsx)", () => {
     rerender(<ExpensesBoard />);
     await waitFor(() => expect(requestedTypes).toContain("spend"));
     mockSearchParams = new URLSearchParams();
+  });
+
+  it("opens Add transaction dialog when ?add=1 is in the URL and strips add on close", async () => {
+    server.use(
+      http.get("*/api/v1/categories", () => HttpResponse.json(categories)),
+      http.get("*/api/v1/transactions", () => HttpResponse.json([])),
+    );
+
+    mockSearchParams = new URLSearchParams("account=2&add=1");
+    const { user } = renderWithProviders(<ExpensesBoard />);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Add transaction")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(mockReplace).toHaveBeenCalledWith("/expenses?account=2", {
+      scroll: false,
+    });
   });
 });

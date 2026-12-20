@@ -89,7 +89,7 @@ export function AddControls() {
   );
 }
 
-function EntryDialog({ onClose }: { onClose: () => void }) {
+export function EntryDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
   const accountsQuery = useQuery({
     queryKey: ["accounts"],

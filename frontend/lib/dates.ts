@@ -80,3 +80,50 @@ export function trailingWeeksWindow(
 export function parseUtcInstant(s: string): Date {
   return new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(s) ? s : `${s}Z`);
 }
+
+const IST_TIME_ZONE = "Asia/Kolkata";
+const istPartsFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: IST_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Calendar `{ year, month (1–12), day (1–31) }` in IST (`Asia/Kolkata`, ADR-0001). */
+export function istDateParts(now: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const parts = istPartsFmt.formatToParts(now);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+  return {
+    year: get("year"),
+    month: get("month"),
+    day: get("day"),
+  };
+}
+
+/** Current business date as `"YYYY-MM-DD"` in IST (`Asia/Kolkata`, ADR-0001). */
+export function toIstYMD(now: Date = new Date()): string {
+  const { year, month, day } = istDateParts(now);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/** First-of-month local `Date` for the current IST calendar month. */
+export function istMonthAnchor(now: Date = new Date()): Date {
+  const { year, month } = istDateParts(now);
+  return new Date(year, month - 1, 1);
+}
+
+/** Local `Date` representing today's IST calendar date (for `trailingWeeksWindow`, etc.). */
+export function istTodayDate(now: Date = new Date()): Date {
+  const { year, month, day } = istDateParts(now);
+  return new Date(year, month - 1, day);
+}
+
+/** Number of days in a 1-indexed calendar month (`month` 1..12). */
+export function daysInCalendarMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}

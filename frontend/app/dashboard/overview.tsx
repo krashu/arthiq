@@ -4,27 +4,21 @@
  * Financial Overview — The 3-Tier Daily Operational Cockpit (PRD §F8 Views 1 & 4).
  *
  * Three hierarchical screen tiers designed for daily user efficiency:
- *   Tier 1 — 5-Second Daily Financial Pulse Ribbon (~130px · Above the Fold):
- *            4 glanceable operational tiles:
- *            1. Total Net Worth (authoritative live scalar, 30d/1y deltas, vitals)
- *            2. Liquid Working Capital (safe-to-spend bank+cash, runway buffer)
- *            3. Month Spend Pacing (day-of-month progress e.g. Day 22 of 30, pacing)
- *            4. Action & Attention Hub (pending statement reviews, Khata dues, quick links)
+ *   Tier 1 — 5-Second Daily Financial Pulse Ribbon:
+ *            4 glanceable operational tiles + 3-step FTUE checklist when accounts === 0.
  *
- *   Tier 2 — Two-Column Operational Desk (~480px · Primary Screenfold):
+ *   Tier 2 — Two-Column Operational Desk:
  *            Left (1.4fr): Cashflow Velocity & Activity Ledger:
- *                          - Month Inflow/Outflow/Net cashflow summary
+ *                          - Month Inflow/Outflow/Net cashflow summary (server net_paise)
  *                          - 14-week trailing spend velocity sparkline
- *                          - Stream of 8 newest confirmed transactions with category dots
+ *                          - Stream of 8 newest confirmed transactions (transfers distinct from uncategorized dots)
  *            Right (1fr):  Liquidity Accounts, Credit Cards, Khata Dues & Portfolio:
- *                          - Grouped bank, cash, credit cards (with YTD spend breakdown)
- *                          - Friends & Khata dues (To Collect vs To Pay)
- *                          - Portfolio valuation with live NAV indicator & /portfolio link
+ *                          - Grouped bank, cash, credit cards (with YTD spend breakdown), rows linked to /expenses?account=<id>
+ *                          - Friends & Khata dues (To Collect vs To Pay + Card used by friends)
+ *                          - Portfolio valuation with P&L/XIRR, honest freshness state, compact RefreshPricesButton & /portfolio link
  *
- *   Tier 3 — Strategic Wealth Horizon Deck (~380px · Full-Width Tabbed Deck):
- *            Sits full-width below Tier 2, consolidating low-frequency macro visualizers:
- *            - Tab 1: Net Worth Trajectory (7-asset stacked area chart, milestones, 1M-ALL)
- *            - Tab 2: Cashflow Waterfall (Annual Inflow-to-Wealth conversion CY/FY)
+ *   Tier 3 — Strategic Wealth Horizon Deck:
+ *            Full-width below Tier 2: Net Worth Trajectory + Cashflow Waterfall.
  *
  * Rendered in flat, theme-aware surfaces (rounded-lg border bg-card).
  * All monetary amounts are wrapped in <Sensitive> for privacy masking.
@@ -35,6 +29,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import {
   getOverview,
+  getPortfolioSummary,
   listCategories,
   listHoldings,
   listPeriodTotals,
@@ -42,14 +37,27 @@ import {
   listTransactions,
   type AccountBalanceRow,
   type CategoryColor,
+  type HoldingRead,
+  type PortfolioSummaryResponse,
   type TransactionRead,
 } from "@/lib/api/client";
-import { formatDate, formatINR, formatMonthYear } from "@/lib/format";
+import { formatDate, formatINR, formatMonthYear, formatPercent } from "@/lib/format";
 import { currentYear, periodLabel, periodParams, type Period } from "@/lib/period";
-import { monthRange, trailingWeeksWindow } from "@/lib/dates";
+import {
+  istMonthAnchor,
+  istTodayDate,
+  monthRange,
+  parseUtcInstant,
+  toIstYMD,
+  trailingWeeksWindow,
+} from "@/lib/dates";
+import { STALENESS_WARN_DAYS } from "@/lib/investments";
+import { usePriceStatus } from "@/lib/queries/prices";
 import { cn } from "@/lib/utils";
 import { CategoryDot } from "@/components/category-dot";
 import { Sensitive, useBalanceHidden } from "@/components/balance-visibility";
+import { IconExchange } from "@/components/icons";
+import { RefreshPricesButton } from "@/components/refresh-prices-button";
 import { MONO } from "@/components/ui/table";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { DailyPulseRibbon } from "@/components/dashboard/daily-pulse-ribbon";
@@ -57,12 +65,6 @@ import { FriendsDuesCard } from "@/components/dashboard/friends-dues-card";
 import { MacroWealthDeck } from "@/components/dashboard/macro-wealth-deck";
 import { PeriodPicker } from "@/components/dashboard/period-picker";
 import { useAvailableYears } from "@/components/dashboard/use-available-years";
-
-// Hand-mirror of the backend's NET_WORTH_EXCLUDED_TYPES (app/schemas/dashboards.py)
-const NET_WORTH_EXCLUDED_TYPES: ReadonlySet<AccountBalanceRow["type"]> = new Set([
-  "credit_card",
-  "investment",
-]);
 
 // Display order for the accounts panel — liquid first, then cards, then investments
 const ACCOUNT_GROUPS: { type: AccountBalanceRow["type"]; label: string }[] = [
@@ -90,10 +92,16 @@ export function Overview() {
     queryFn: () => listTransactions({ limit: 8 }),
   });
 
-  // Holdings drive the Portfolio card's count + exclusion notes
+  // Holdings drive the Portfolio card's count, exclusion & staleness notes
   const holdingsQuery = useQuery({
     queryKey: ["holdings"],
     queryFn: listHoldings,
+  });
+
+  // Portfolio summary drives P&L and XIRR / HPR on the Portfolio card
+  const portfolioSummaryQuery = useQuery({
+    queryKey: ["portfolio", "summary"],
+    queryFn: getPortfolioSummary,
   });
 
   // Shared categories cache for category dot colours
@@ -115,8 +123,19 @@ export function Overview() {
   const holdings = holdingsQuery.data?.holdings ?? [];
   // Trade-priced holdings are valued and inside the portfolio total; only a holding with
   // no price source at all (no price, or no FX rate) is left out of it.
-  const tradePriced = holdings.filter((h) => h.price_source === "trade").length;
-  const unvalued = holdings.filter((h) => h.price_source == null).length;
+  const tradePriced = holdingsQuery.isSuccess
+    ? holdings.filter((h) => h.price_source === "trade").length
+    : (portfolioSummaryQuery.data?.trade_priced_count ?? 0);
+  const unvalued = holdingsQuery.isSuccess
+    ? holdings.filter((h) => h.price_source == null).length
+    : (portfolioSummaryQuery.data?.fx_unavailable_count ??
+      data?.fx_unavailable_count ??
+      0);
+  const count = holdingsQuery.isSuccess
+    ? holdings.length - unvalued
+    : portfolioSummaryQuery.isSuccess
+      ? portfolioSummaryQuery.data.holdings_count
+      : null;
 
   if (overviewQuery.status === "error") {
     return (
@@ -158,15 +177,24 @@ export function Overview() {
             onPeriodChange={(p) => setPickedYear(p.year)}
           />
           <div className="flex flex-col gap-4">
-            <FriendsDuesCard />
+            <FriendsDuesCard
+              frontedCardUsagePaise={data?.fronted_card_usage_paise ?? 0}
+              periodLabel={periodLabel(period)}
+            />
             <PortfolioCard
-              valuePaise={data?.portfolio_value_paise ?? 0}
-              count={
-                holdingsQuery.isSuccess ? holdings.length - unvalued : null
+              valuePaise={
+                portfolioSummaryQuery.data?.current_value_paise ??
+                data?.portfolio_value_paise ??
+                0
               }
+              count={count}
               tradePriced={tradePriced}
               unvalued={unvalued}
-              ready={data !== undefined}
+              holdings={holdings}
+              holdingsError={holdingsQuery.isError}
+              portfolioSummary={portfolioSummaryQuery.data}
+              portfolioSummaryError={portfolioSummaryQuery.isError}
+              ready={data !== undefined || portfolioSummaryQuery.isSuccess}
             />
           </div>
         </aside>
@@ -227,7 +255,14 @@ function AccountsCard({
         <p className="px-4 pb-4 text-[13px] text-muted-foreground">Loading…</p>
       ) : accounts.length === 0 ? (
         <p className="px-4 pb-4 text-[13px] text-muted-foreground">
-          No accounts yet — add one in Settings.
+          No accounts yet —{" "}
+          <Link
+            href="/settings/accounts"
+            className="font-medium text-primary hover:underline"
+          >
+            add one in Settings
+          </Link>
+          .
         </p>
       ) : (
         <div className="pb-2">
@@ -278,7 +313,10 @@ function AccountRow({ account }: { account: AccountBalanceRow }) {
       (grossSpendPaise > 0 && grossSpendPaise !== displayPaise));
 
   return (
-    <div className="flex flex-col border-b border-border/30 last:border-0 px-4 py-2">
+    <Link
+      href={`/expenses?account=${account.account_id}`}
+      className="flex flex-col border-b border-border/30 last:border-0 px-4 py-2 transition-colors hover:bg-muted/20"
+    >
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground/90">
           {account.name}
@@ -319,7 +357,7 @@ function AccountRow({ account }: { account: AccountBalanceRow }) {
           ) : null}
         </div>
       ) : null}
-    </div>
+    </Link>
   );
 }
 
@@ -328,21 +366,118 @@ function PortfolioCard({
   count,
   tradePriced,
   unvalued,
+  holdings,
+  holdingsError,
+  portfolioSummary,
+  portfolioSummaryError,
   ready,
 }: {
   valuePaise: number;
   count: number | null;
   tradePriced: number;
   unvalued: number;
+  holdings: HoldingRead[];
+  holdingsError: boolean;
+  portfolioSummary?: PortfolioSummaryResponse;
+  portfolioSummaryError: boolean;
   ready: boolean;
 }) {
+  const { data: priceStatus } = usePriceStatus();
+  const staleCount = holdings.filter(
+    (h) =>
+      h.nav_staleness_days != null &&
+      h.nav_staleness_days >= STALENESS_WARN_DAYS,
+  ).length;
+  const latestPriceAsOf = holdings.reduce<string | null>((latest, h) => {
+    if (!h.price_as_of) return latest;
+    return !latest || h.price_as_of > latest ? h.price_as_of : latest;
+  }, null);
+
+  const hasMarketHoldings = holdings.some((h) => h.pricing_mode === "market");
+  const hasPriceErrors =
+    (priceStatus?.last_run?.error_categories?.length ?? 0) > 0 ||
+    priceStatus?.last_run?.outcome === "failed";
+  const todayIst = toIstYMD();
+
+  let badgeLabel = "Status pending";
+  let badgeTone = "text-muted-foreground";
+  if (priceStatus?.running) {
+    badgeLabel = "Updating…";
+    badgeTone = "text-amber-600 dark:text-amber-400";
+  } else if (holdingsError && portfolioSummaryError) {
+    badgeLabel = "Unavailable";
+    badgeTone = "text-neg";
+  } else if (count === 0 && (portfolioSummary?.holdings_count ?? 0) === 0 && unvalued === 0) {
+    badgeLabel = "No holdings";
+    badgeTone = "text-muted-foreground";
+  } else if (hasPriceErrors && (hasMarketHoldings || holdingsError)) {
+    badgeLabel = "Sync issue";
+    badgeTone = "text-amber-600 dark:text-amber-400";
+  } else if (unvalued > 0) {
+    badgeLabel = `${unvalued} unpriced`;
+    badgeTone = "text-amber-600 dark:text-amber-400";
+  } else if (staleCount > 0) {
+    badgeLabel = `${staleCount} stale`;
+    badgeTone = "text-amber-600 dark:text-amber-400";
+  } else if (count != null && count > 0 && tradePriced === count) {
+    badgeLabel = "At trade price";
+    badgeTone = "text-amber-600 dark:text-amber-400";
+  } else if (priceStatus?.last_run?.finished_at) {
+    const syncIstDate = toIstYMD(
+      parseUtcInstant(priceStatus.last_run.finished_at),
+    );
+    badgeLabel =
+      syncIstDate === todayIst
+        ? "Synced today"
+        : `Synced ${formatDate(syncIstDate)}`;
+    badgeTone = "text-emerald-600 dark:text-emerald-400";
+  } else if (latestPriceAsOf) {
+    badgeLabel = `As of ${formatDate(latestPriceAsOf)}`;
+    badgeTone = "text-muted-foreground";
+  } else if (priceStatus?.mode === "off") {
+    badgeLabel = "Manual pricing";
+    badgeTone = "text-muted-foreground";
+  }
+
+  const pReady = portfolioSummary !== undefined;
+  const invested = portfolioSummary?.invested_paise ?? 0;
+  const pnl = portfolioSummary?.unrealized_pnl_paise ?? 0;
+  const allUnpriced = pReady && valuePaise === 0 && invested > 0;
+  const pnlPct = pReady && invested > 0 && !allUnpriced ? pnl / invested : null;
+  const pnlSign = pnl > 0 ? "+" : pnl < 0 ? "−" : "";
+  const pnlColor =
+    pnl > 0 ? "text-pos" : pnl < 0 ? "text-neg" : "text-foreground";
+
+  const rate =
+    portfolioSummary?.rate ??
+    portfolioSummary?.xirr ??
+    portfolioSummary?.hpr ??
+    null;
+  const returnType =
+    portfolioSummary?.return_type ??
+    (portfolioSummary?.xirr != null ? "xirr" : null);
+  const rateLabel = returnType === "hpr" ? "HPR" : "XIRR";
+  const rateSign =
+    rate == null ? "" : rate > 0 ? "+" : rate < 0 ? "−" : "";
+  const rateColor =
+    rate == null
+      ? "text-muted-foreground"
+      : rate > 0
+        ? "text-pos"
+        : rate < 0
+          ? "text-neg"
+          : "text-foreground";
+
   return (
     <section className="rounded-lg border border-border bg-card">
-      <div className="flex h-10 items-center justify-between px-4">
+      <div className="flex h-10 items-center justify-between gap-2 px-4">
         <Eyebrow as="h2">Portfolio</Eyebrow>
-        <span className="text-[10.5px] font-medium text-emerald-600 dark:text-emerald-400">
-          • AMFI NAV Live
-        </span>
+        <div className="flex items-center gap-2">
+          <span className={cn("text-[10.5px] font-medium", badgeTone)}>
+            {badgeLabel}
+          </span>
+          <RefreshPricesButton compact />
+        </div>
       </div>
       <div className="px-4 pb-4">
         <div
@@ -355,13 +490,64 @@ function PortfolioCard({
             <span className="text-muted-foreground">—</span>
           )}
         </div>
-        <p className="mt-2 text-[11.5px] text-muted-foreground">
-          {count !== null
-            ? `${count} holding${count === 1 ? "" : "s"}`
-            : "Current value"}
-          {tradePriced > 0 ? ` · ${tradePriced} at last trade price` : ""}
-          {unvalued > 0 ? ` · ${unvalued} unpriced (left out)` : ""}
-        </p>
+
+        {portfolioSummaryError ? (
+          <p className="mt-2 text-[11.5px] text-neg">
+            Couldn’t load P&amp;L and returns.
+          </p>
+        ) : pReady && (invested > 0 || pnl !== 0 || rate != null) ? (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px]">
+            <span className="text-muted-foreground">
+              P&amp;L{" "}
+              <span className={cn("font-medium", pnlColor)} style={MONO}>
+                {allUnpriced ? (
+                  "—"
+                ) : (
+                  <Sensitive>
+                    {pnlSign}
+                    {formatINR(Math.abs(pnl))}
+                  </Sensitive>
+                )}
+              </span>
+              {pnlPct != null ? (
+                <span className={cn("ml-1", pnlColor)}>
+                  ({pnlSign}
+                  {formatPercent(Math.abs(pnlPct))})
+                </span>
+              ) : null}
+            </span>
+            <span className="text-muted-foreground">
+              {rateLabel}{" "}
+              <span
+                className={cn("font-medium tabular-nums", rateColor)}
+                title={
+                  returnType === "hpr"
+                    ? `Absolute return over ${portfolioSummary.duration_days ?? "—"}d (holding < 1y)`
+                    : "Annualized XIRR on current holdings"
+                }
+              >
+                {rate == null
+                  ? "—"
+                  : `${rateSign}${formatPercent(Math.abs(rate))}`}
+              </span>
+            </span>
+          </div>
+        ) : null}
+
+        {holdingsError ? (
+          <p className="mt-2 text-[11.5px] text-neg">
+            Couldn’t load holdings breakdown.
+          </p>
+        ) : (
+          <p className="mt-2 text-[11.5px] text-muted-foreground">
+            {count !== null
+              ? `${count} holding${count === 1 ? "" : "s"}`
+              : "Current value"}
+            {tradePriced > 0 ? ` · ${tradePriced} at last trade price` : ""}
+            {unvalued > 0 ? ` · ${unvalued} unpriced (left out)` : ""}
+          </p>
+        )}
+
         <Link
           href="/portfolio"
           className="mt-3 inline-flex items-center gap-1 text-[12px] font-medium text-primary hover:underline"
@@ -421,7 +607,9 @@ function RecentActivity({
   status: "pending" | "error" | "success";
 }) {
   const now = new Date();
-  const weekly = trailingWeeksWindow(now, 13);
+  const istToday = istTodayDate(now);
+  const istAnchor = istMonthAnchor(now);
+  const weekly = trailingWeeksWindow(istToday, 13);
   const { hidden } = useBalanceHidden();
 
   // 14-week trailing spend velocity
@@ -433,10 +621,8 @@ function RecentActivity({
     Math.max(0, -b.total_paise),
   );
 
-  // Current month cashflow
-  const { date_from: monthStart, date_to: monthEnd } = monthRange(
-    new Date(now.getFullYear(), now.getMonth(), 1),
-  );
+  // Current IST month cashflow
+  const { date_from: monthStart, date_to: monthEnd } = monthRange(istAnchor);
   const monthTotalsQ = useQuery({
     queryKey: [
       "dashboards",
@@ -446,26 +632,33 @@ function RecentActivity({
     queryFn: () => listPeriodTotals({ start: monthStart, end: monthEnd }),
   });
 
-  const monthSpend = Math.abs(monthTotalsQ.data?.expense_paise ?? 0);
+  const rawExpense = monthTotalsQ.data?.expense_paise ?? 0;
   const monthIncome = monthTotalsQ.data?.income_paise ?? 0;
-  const netCashflow = monthIncome - monthSpend;
+  const netCashflow =
+    monthTotalsQ.data?.net_paise ?? monthIncome + rawExpense;
 
   return (
     <section className="rounded-lg border border-border bg-card">
       {/* Header with Title, Sparkline and View All */}
       <div className="flex h-11 items-center justify-between border-b border-border/40 px-4">
-        <Eyebrow as="h2">Recent activity & Cashflow</Eyebrow>
+        <Eyebrow as="h2">Recent activity &amp; Cashflow</Eyebrow>
         <div className="flex items-center gap-3">
-          <div
-            className="hidden sm:flex items-center gap-1.5"
-            title="14-week spending velocity"
-          >
-            <span className="text-[10px] text-muted-foreground/70">14w velocity</span>
-            <Sparkline
-              data={sparkData}
-              className={cn(hidden && "select-none blur-[3px]") || undefined}
-            />
-          </div>
+          {weeklyQuery.isError ? (
+            <span className="hidden text-[10px] text-neg sm:inline">
+              14w velocity unavailable
+            </span>
+          ) : (
+            <div
+              className="hidden sm:flex items-center gap-1.5"
+              title="14-week spending velocity"
+            >
+              <span className="text-[10px] text-muted-foreground/70">14w velocity</span>
+              <Sparkline
+                data={sparkData}
+                className={cn(hidden && "select-none blur-[3px]") || undefined}
+              />
+            </div>
+          )}
           <Link
             href="/expenses"
             className="text-[12px] font-medium text-primary hover:underline"
@@ -477,30 +670,52 @@ function RecentActivity({
 
       {/* Cashflow Velocity Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/30 bg-muted/20 px-4 py-2 text-[11.5px]">
-        <div className="flex items-center gap-2.5">
-          <span className="text-muted-foreground">{formatMonthYear(now)}:</span>
-          <span className="text-pos">
-            Inflow <Sensitive>+{formatINR(monthIncome)}</Sensitive>
+        {monthTotalsQ.isError ? (
+          <span className="text-neg">
+            Couldn’t load {formatMonthYear(istAnchor)} cashflow.
           </span>
-          <span className="text-muted-foreground/60">·</span>
-          <span className="text-foreground">
-            Outflow <Sensitive>−{formatINR(monthSpend)}</Sensitive>
+        ) : monthTotalsQ.isPending ? (
+          <span className="text-muted-foreground">
+            {formatMonthYear(istAnchor)}: Loading cashflow…
           </span>
-        </div>
-        <div>
-          <span className="text-muted-foreground">Net </span>
-          <span
-            className={cn(
-              "font-semibold",
-              netCashflow >= 0 ? "text-pos" : "text-neg",
-            )}
-          >
-            <Sensitive>
-              {netCashflow >= 0 ? "+" : "−"}
-              {formatINR(Math.abs(netCashflow))}
-            </Sensitive>
-          </span>
-        </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2.5">
+              <span className="text-muted-foreground">
+                {formatMonthYear(istAnchor)}:
+              </span>
+              <span className="text-pos">
+                Inflow{" "}
+                <Sensitive>
+                  {monthIncome >= 0 ? "+" : "−"}
+                  {formatINR(Math.abs(monthIncome))}
+                </Sensitive>
+              </span>
+              <span className="text-muted-foreground/60">·</span>
+              <span className={rawExpense > 0 ? "text-pos" : "text-foreground"}>
+                Outflow{" "}
+                <Sensitive>
+                  {rawExpense > 0 ? "+" : "−"}
+                  {formatINR(Math.abs(rawExpense))}
+                </Sensitive>
+              </span>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Net </span>
+              <span
+                className={cn(
+                  "font-semibold",
+                  netCashflow >= 0 ? "text-pos" : "text-neg",
+                )}
+              >
+                <Sensitive>
+                  {netCashflow >= 0 ? "+" : "−"}
+                  {formatINR(Math.abs(netCashflow))}
+                </Sensitive>
+              </span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Transactions List */}
@@ -512,7 +727,21 @@ function RecentActivity({
         </p>
       ) : rows.length === 0 ? (
         <p className="px-4 py-6 text-[13px] text-muted-foreground">
-          Nothing yet — import a statement or add a transaction.
+          Nothing yet —{" "}
+          <Link
+            href="/imports/statements"
+            className="font-medium text-primary hover:underline"
+          >
+            import a statement
+          </Link>{" "}
+          or{" "}
+          <Link
+            href="/expenses?add=1"
+            className="font-medium text-primary hover:underline"
+          >
+            add a transaction
+          </Link>
+          .
         </p>
       ) : (
         <div className="divide-y divide-border/40">
@@ -534,7 +763,7 @@ function RecentActivity({
       {/* Footer Quick Action */}
       <div className="flex items-center justify-between border-t border-border/40 bg-muted/10 px-4 py-2 text-[11px]">
         <Link
-          href="/expenses"
+          href="/expenses?add=1"
           className="font-medium text-primary hover:underline"
         >
           + Add transaction
@@ -557,6 +786,7 @@ function ActivityRow({
   categoryColor: CategoryColor | null;
 }) {
   const isCredit = txn.amount_paise > 0;
+  const isTransfer = txn.transaction_type === "transfer";
   const merchant = txn.merchant_raw?.trim() || "—";
   return (
     <div className="flex items-center gap-3 px-4 py-2 transition-colors hover:bg-muted/15">
@@ -566,7 +796,19 @@ function ActivityRow({
       >
         {formatDate(txn.date)}
       </span>
-      <CategoryDot categoryId={txn.category_id} color={categoryColor} />
+      <span className="flex w-3 shrink-0 items-center justify-center">
+        {isTransfer ? (
+          <span
+            aria-label="Transfer"
+            title="Transfer"
+            className="inline-flex items-center justify-center text-muted-foreground"
+          >
+            <IconExchange className="size-3" />
+          </span>
+        ) : (
+          <CategoryDot categoryId={txn.category_id} color={categoryColor} />
+        )}
+      </span>
       <span
         className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90"
         title={merchant === "—" ? undefined : merchant}

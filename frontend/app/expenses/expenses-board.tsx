@@ -19,7 +19,7 @@
  * contract.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { Checkbox } from "@/components/ui/checkbox";
@@ -49,6 +49,7 @@ import { LabelChip } from "@/components/labels/label-chip";
 import { Sensitive } from "@/components/balance-visibility";
 import { StateRow, Td, Th } from "@/components/ui/table";
 import { SummaryStrip } from "@/components/dashboard/summary-strip";
+import { EntryDialog } from "./add-transaction";
 import { TransactionDialog } from "./transaction-dialog";
 import { FilterRow, typeFilterToParam, type TypeFilter } from "./filter-row";
 import { SelectionBar } from "./selection-bar";
@@ -85,12 +86,16 @@ export function ExpensesBoard() {
   const [pastRows, setPastRows] = useState<{ sourceId: number; seq: number } | null>(null);
   const correctionSeq = useRef(0);
 
-  // The ⌘K palette (and Settings -> Categories links) deep-links here via
-  // ?account=<id> / ?category=<id> / ?type=<kind>.
+  // The ⌘K palette (and Settings -> Categories / Overview links) deep-links
+  // here via ?account=<id> / ?category=<id> / ?type=<kind> / ?add=1.
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const urlAccountId = parseIdParam(searchParams.get("account"));
   const urlCategoryId = parseIdParam(searchParams.get("category"));
   const urlType = parseTypeParam(searchParams.get("type"));
+  const urlAdd = searchParams.get("add") === "1";
+  const [addOpen, setAddOpen] = useState(urlAdd);
 
   // Filters (type view, account/category by id, month navigator) + bulk selection.
   // `monthAnchor` is always a real first-of-month (drives the stepper); `allDates`
@@ -137,6 +142,19 @@ export function ExpensesBoard() {
     setTypeFilter(urlType ?? "spending");
     setSelectedIds(new Set());
   }, [urlType]);
+  useEffect(() => {
+    if (urlAdd) setAddOpen(true);
+  }, [urlAdd]);
+
+  function handleCloseAdd() {
+    setAddOpen(false);
+    if (urlAdd) {
+      const next = new URLSearchParams(searchParams.toString());
+      next.delete("add");
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+  }
 
   // Fetch available years for the year dropdown.
   const { years: availableYears } = useAvailableYears();
@@ -496,6 +514,8 @@ export function ExpensesBoard() {
       <p className="mt-4 text-[12px] text-muted-foreground">
         {txnsQuery.status === "success" ? `Showing ${rows.length}` : " "}
       </p>
+      {addOpen ? <EntryDialog onClose={handleCloseAdd} /> : null}
+
       {selectedTxn ? (
         <TransactionDialog
           key={selectedTxn.id}

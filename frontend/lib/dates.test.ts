@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  daysInCalendarMonth,
+  istDateParts,
+  istMonthAnchor,
+  istTodayDate,
   monthKey,
   monthRange,
   parseLocalYMD,
   parseUtcInstant,
   thisMonthAnchor,
+  toIstYMD,
   toLocalYMD,
   trailingWeeksWindow,
   yearRange,
@@ -103,5 +108,23 @@ describe("parseLocalYMD", () => {
   it("falls back to standard Date parsing when a time component is present", () => {
     const d = parseLocalYMD("2026-06-24T06:00:01Z");
     expect(d.toISOString()).toBe("2026-06-24T06:00:01.000Z");
+  });
+});
+
+describe("IST date helpers", () => {
+  it("converts a UTC instant near midnight into the next IST business date", () => {
+    // 2026-04-30 20:00:00Z = 2026-05-01 01:30:00 IST
+    const instant = new Date("2026-04-30T20:00:00Z");
+    expect(istDateParts(instant)).toEqual({ year: 2026, month: 5, day: 1 });
+    expect(toIstYMD(instant)).toBe("2026-05-01");
+    expect(monthKey(istMonthAnchor(instant))).toBe("2026-05");
+    expect(toLocalYMD(istTodayDate(instant))).toBe("2026-05-01");
+  });
+
+  it("computes days in calendar month accurately including leap years", () => {
+    expect(daysInCalendarMonth(2024, 2)).toBe(29);
+    expect(daysInCalendarMonth(2026, 2)).toBe(28);
+    expect(daysInCalendarMonth(2026, 11)).toBe(30);
+    expect(daysInCalendarMonth(2026, 12)).toBe(31);
   });
 });

@@ -127,7 +127,11 @@ function availableAtMs(status: PriceStatus | undefined): number | null {
     : null;
 }
 
-export function RefreshPricesButton() {
+export function RefreshPricesButton({
+  compact = false,
+}: {
+  compact?: boolean;
+} = {}) {
   const qc = useQueryClient();
   const { data: status } = usePriceStatus();
   // From a 429: the wait the server named, and whether we hit one at all.
@@ -169,6 +173,7 @@ export function RefreshPricesButton() {
   const coolingDown = useActiveUntil(waitUntil);
 
   if (refusedOff || status?.mode === "off") {
+    if (compact) return null;
     return (
       <span className="text-[11px] leading-none whitespace-nowrap text-muted-foreground">
         Price refresh is off
@@ -208,18 +213,25 @@ export function RefreshPricesButton() {
     caption = `${updatedPrices ? "Prices updated" : "Last price check"} ${formatStamp(parseUtcInstant(finishedAt))}`;
   }
 
-  const tooltipText = updating
-    ? "Updating prices…"
-    : coolingDown && waitUntil !== null
-      ? `Refresh available again at ${formatClock(waitUntil)}`
-      : "Refresh prices now";
+  const tooltipText = failedToStart
+    ? "Couldn’t start a price refresh."
+    : updating
+      ? "Updating prices…"
+      : coolingDown && waitUntil !== null
+        ? `Refresh available again at ${formatClock(waitUntil)}`
+        : compact && caption
+          ? caption
+          : "Refresh prices now";
 
   return (
     <div className="flex items-center gap-2">
       <span
         role="status"
         aria-live="polite"
-        className={cn("text-[11px] leading-none whitespace-nowrap", captionTone)}
+        className={cn(
+          compact ? "sr-only" : "text-[11px] leading-none whitespace-nowrap",
+          captionTone,
+        )}
       >
         {caption}
       </span>
@@ -231,12 +243,13 @@ export function RefreshPricesButton() {
               type="button"
               variant="outline"
               size="icon-sm"
+              className={compact ? "size-6" : undefined}
               onClick={() => mutation.mutate()}
               disabled={updating || coolingDown}
               aria-label="Refresh prices"
               title={tooltipText}
             >
-              <IconRefresh className={cn("size-4", updating && "animate-spin")} />
+              <IconRefresh className={cn(compact ? "size-3" : "size-4", updating && "animate-spin")} />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">{tooltipText}</TooltipContent>
