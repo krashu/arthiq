@@ -20,18 +20,25 @@ from app.services.market_pricing import (
     AmfiBulkClient,
     InstrumentNotFound,
     MfApiProvider,
+    PlanRestrictedError,
+    PriceProvider,
+    ProviderAuthError,
     ProviderError,
     RateLimited,
     TransientUpstreamError,
+    TwelveDataProvider,
+    UnsupportedPriceKey,
     YahooChartProvider,
     price_client,
     to_micros,
 )
+from app.services.market_pricing.providers.base import http_get
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
 _YAHOO_URL = "https://yahoo.test/v8/finance/chart"
 _MFAPI_URL = "https://mfapi.test/mf"
+_TD_URL = "https://twelvedata.test"
 _NOW = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
 
 
@@ -468,3 +475,306 @@ def test_price_client_sends_the_configured_user_agent_and_timeout(
         client.get("https://example.test/x")
 
     assert seen[0].headers["User-Agent"] == "fin-tracker-test/1.0"
+
+
+def test_http_get_sends_headers_and_passes_through_4xx_when_requested() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/503":
+            return httpx.Response(503)
+        return httpx.Response(403, json={"code": 403, "status": "error"})
+
+    client = httpx.Client(
+        transport=httpx.MockTransport(handler),
+        headers={"User-Agent": "fin-tracker-test/1.0"},
+    )
+    resp = http_get(
+        client,
+        "https://example.test/403",
+        headers={"Authorization": "apikey demo-token"},
+        raise_for_4xx=False,
+    )
+    assert resp.status_code == 403
+    assert seen[0].headers["Authorization"] == "apikey demo-token"
+    assert seen[0].headers["User-Agent"] == "fin-tracker-test/1.0"
+
+    with pytest.raises(TransientUpstreamError):
+        http_get(client, "https://example.test/503", raise_for_4xx=False)
+
+
+# --- Twelve Data ------------------------------------------------------------
+
+
+def _twelvedata(
+    handler: Handler,
+    *,
+    api_key: str | None = "td-secret-key",
+    now: datetime = _NOW,
+) -> TwelveDataProvider:
+    return TwelveDataProvider(_client(handler), _TD_URL, api_key=api_key, now=lambda: now)
+
+
+def _td_body(
+    values: list[tuple[str, str]],
+    *,
+    currency: str = "USD",
+    symbol: str = "AAPL",
+    exchange: str = "NASDAQ",
+) -> dict[str, object]:
+    return {
+        "meta": {
+            "symbol": symbol,
+            "interval": "1day",
+            "currency": currency,
+            "exchange": exchange,
+        },
+        "values": [{"datetime": day, "close": close} for day, close in values],
+        "status": "ok",
+    }
+
+
+def test_twelvedata_satisfies_price_provider_protocol() -> None:
+    provider: PriceProvider = _twelvedata(lambda r: httpx.Response(200, json=_td_body([])))
+    assert provider.name == "twelvedata"
+
+
+def test_twelvedata_fetches_asc_unadjusted_bars_with_auth_header() -> None:
+    seen: list[httpx.Request] = []
+    # _NOW is 2026-06-10 12:00 UTC (08:00 EDT): US session on 2026-06-10 has NOT closed.
+    body = _td_body(
+        [
+            ("2026-06-10", "210.0000"),
+            ("2026-06-08", "200.12345"),
+            ("2026-06-09", "205.5000"),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=body)
+
+    result = _twelvedata(handler, api_key="td-secret-key").fetch_history("NASDAQ:AAPL")
+
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.url.path == "/time_series"
+    assert req.url.params["symbol"] == "AAPL"
+    assert req.url.params["exchange"] == "NASDAQ"
+    assert req.url.params["interval"] == "1day"
+    assert req.url.params["adjust"] == "none"
+    assert req.url.params["outputsize"] == "5000"
+    assert req.url.params["order"] == "ASC"
+    assert "apikey" not in req.url.params
+    assert "td-secret-key" not in str(req.url)
+    assert req.headers["Authorization"] == "apikey td-secret-key"
+
+    assert [(p.day, p.nav_micros) for p in result.points] == [
+        (date(2026, 6, 8), to_micros("200.12345")),
+        (date(2026, 6, 9), to_micros("205.5000")),
+    ]
+    assert result.splits == []
+    assert result.currency == "USD"
+
+
+def test_twelvedata_keeps_closed_session_bar_and_filters_start_date() -> None:
+    seen: list[httpx.Request] = []
+    # 2026-06-10 20:20 UTC = 16:20 EDT (after 16:15 publish time -> June 10 closed).
+    closed_now = datetime(2026, 6, 10, 20, 20, tzinfo=UTC)
+    body = _td_body(
+        [
+            ("2026-06-08", "200.00"),
+            ("2026-06-09", "205.00"),
+            ("2026-06-10", "210.00"),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=body)
+
+    result = _twelvedata(handler, now=closed_now).fetch_history(
+        "NASDAQ:AAPL", start=date(2026, 6, 9)
+    )
+
+    assert seen[0].url.params["start_date"] == "2026-06-09"
+    assert seen[0].url.params["outputsize"] == "5000"
+    assert [p.day for p in result.points] == [date(2026, 6, 9), date(2026, 6, 10)]
+
+
+@pytest.mark.parametrize(
+    ("price_key", "expected_symbol", "expected_exchange", "expected_currency"),
+    [
+        ("NYSE:BRK.B", "BRK.B", "NYSE", "USD"),
+        ("NSE:RELIANCE", "RELIANCE", "NSE", "INR"),
+        ("BSE:500325", "500325", "BSE", "INR"),
+    ],
+)
+def test_twelvedata_maps_symbol_exchange_and_currency(
+    price_key: str,
+    expected_symbol: str,
+    expected_exchange: str | None,
+    expected_currency: str,
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            json=_td_body(
+                [("2026-06-09", "123.45")],
+                currency=expected_currency,
+                symbol=expected_symbol,
+                exchange=expected_exchange or "NYSE",
+            ),
+        )
+
+    result = _twelvedata(handler).fetch_history(price_key)
+
+    assert seen[0].url.params["symbol"] == expected_symbol
+    assert seen[0].url.params.get("exchange") == expected_exchange
+    assert result.currency == expected_currency
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "INF879O01027",
+        "AMFI:122639",
+        "FX:USDINR",
+        "INDEX:NSEI",
+        "YAHOO:AAPL",
+        "YAHOO:VOO",
+        "YAHOO:CSPX.L",
+        "YAHOO:BRK-B",
+    ],
+)
+def test_twelvedata_rejects_unsupported_price_keys(bad_key: str) -> None:
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={})
+
+    with pytest.raises(UnsupportedPriceKey):
+        _twelvedata(handler).fetch_history(bad_key)
+    assert called is False
+
+
+def test_twelvedata_per_call_api_key_override_and_missing_key() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=_td_body([("2026-06-09", "150.00")]))
+
+    provider = _twelvedata(handler, api_key=None)
+    with pytest.raises(ProviderAuthError):
+        provider.fetch_history("NASDAQ:AAPL")
+    assert seen == []
+
+    result = provider.fetch_history("NASDAQ:AAPL", api_key="user-override-key")
+    assert result.points[0].nav_micros == to_micros("150.00")
+    assert seen[0].headers["Authorization"] == "apikey user-override-key"
+    assert "user-override-key" not in str(seen[0].url)
+
+
+def test_twelvedata_currency_mismatch_raises_upstream_error() -> None:
+    body = _td_body([("2026-06-09", "100.00")], currency="INR")
+    with pytest.raises(TransientUpstreamError) as excinfo:
+        _twelvedata(lambda r: httpx.Response(200, json=body)).fetch_history("NASDAQ:AAPL")
+    assert excinfo.value.category == "upstream"
+
+
+def test_twelvedata_incremental_empty_range_vs_unknown_symbol() -> None:
+    no_data_400 = {
+        "code": 400,
+        "message": "No data is available on the specified dates.",
+        "status": "error",
+    }
+    provider_400 = _twelvedata(lambda r: httpx.Response(400, json=no_data_400))
+
+    empty = provider_400.fetch_history("NASDAQ:AAPL", start=date(2026, 6, 9))
+    assert empty.points == []
+    assert empty.splits == []
+
+    with pytest.raises(InstrumentNotFound):
+        provider_400.fetch_history("NASDAQ:AAPL", start=None)
+
+    empty_values = _twelvedata(lambda r: httpx.Response(200, json=_td_body([])))
+    assert empty_values.fetch_history("NASDAQ:AAPL", start=date(2026, 6, 9)).points == []
+    with pytest.raises(InstrumentNotFound):
+        empty_values.fetch_history("NASDAQ:AAPL", start=None)
+
+
+def test_twelvedata_401_is_provider_auth_error_and_never_leaks_secret() -> None:
+    secret = "super-secret-td-key-999"
+    body = {
+        "code": 401,
+        "message": f"**apikey** {secret} is invalid",
+        "status": "error",
+    }
+    with pytest.raises(ProviderAuthError) as excinfo:
+        _twelvedata(lambda r: httpx.Response(401, json=body), api_key=secret).fetch_history(
+            "NASDAQ:AAPL"
+        )
+    assert excinfo.value.category == "upstream"
+    assert not isinstance(excinfo.value, RateLimited)
+    assert secret not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("status_code", "code", "message"),
+    [
+        (200, 403, "RELIANCE:NSE is available exclusively with Grow or Pro plan."),
+        (403, 403, "RELIANCE:NSE is available exclusively with Grow or Pro plan."),
+        (
+            404,
+            404,
+            (
+                "This symbol is available starting with the Grow or Venture plan. "
+                "Consider upgrading now at https://twelvedata.com/pricing"
+            ),
+        ),
+    ],
+)
+def test_twelvedata_403_and_plan_404_are_plan_restricted_never_rate_limited(
+    status_code: int, code: int, message: str
+) -> None:
+    body = {"code": code, "message": message, "status": "error"}
+    with pytest.raises(PlanRestrictedError) as excinfo:
+        _twelvedata(lambda r: httpx.Response(status_code, json=body)).fetch_history("NSE:RELIANCE")
+    assert excinfo.value.category == "upstream"
+    assert not isinstance(excinfo.value, RateLimited)
+
+
+def test_twelvedata_429_is_rate_limited_with_retry_after() -> None:
+    body = {
+        "code": 429,
+        "message": (
+            "You have run out of API credits for the current minute. "
+            "Consider switching to a higher tier plan."
+        ),
+        "status": "error",
+    }
+    provider = _twelvedata(lambda r: httpx.Response(429, json=body, headers={"Retry-After": "90"}))
+    with pytest.raises(RateLimited) as excinfo:
+        provider.fetch_history("NASDAQ:AAPL")
+    assert excinfo.value.category == "rate_limited"
+    assert excinfo.value.retry_after_s == 90.0
+
+
+def test_twelvedata_5xx_and_network_errors_are_transient_upstream() -> None:
+    with pytest.raises(TransientUpstreamError) as excinfo:
+        _twelvedata(lambda r: httpx.Response(503)).fetch_history("NASDAQ:AAPL")
+    assert excinfo.value.category == "upstream"
+
+    def connect_fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(TransientUpstreamError) as net_exc:
+        _twelvedata(connect_fail).fetch_history("NASDAQ:AAPL")
+    assert net_exc.value.category == "network"

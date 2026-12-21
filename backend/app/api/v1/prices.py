@@ -15,14 +15,22 @@ from typing import cast
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.deps import CurrentUserId, PriceSchedulerDep, SessionDep
+from app.api.deps import CurrentUser, CurrentUserId, PriceSchedulerDep, SessionDep
 from app.models.market_pricing import PriceErrorCategoryStr
 from app.schemas.prices import (
     PriceInstrumentStatus,
+    PriceProvidersRead,
+    PriceProvidersUpdate,
     PriceRefreshAccepted,
     PriceStatus,
     PriceSyncRunRead,
     UnmatchedSplitRead,
+)
+from app.services.market_pricing.provider_config import (
+    ProviderConfigForbiddenError,
+    ProviderConfigValidationError,
+    get_user_provider_configs,
+    update_user_provider_configs,
 )
 from app.services.market_pricing.status import InstrumentStatus, instrument_statuses, last_run
 
@@ -78,7 +86,7 @@ def get_price_status(
 
 
 @router.post("/refresh", response_model=PriceRefreshAccepted, status_code=status.HTTP_202_ACCEPTED)
-def refresh_prices(_: CurrentUserId, scheduler: PriceSchedulerDep) -> PriceRefreshAccepted:
+def refresh_prices(user_id: CurrentUserId, scheduler: PriceSchedulerDep) -> PriceRefreshAccepted:
     if scheduler is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="price refresh is off")
     wait = scheduler.try_manual()
@@ -88,5 +96,26 @@ def refresh_prices(_: CurrentUserId, scheduler: PriceSchedulerDep) -> PriceRefre
             detail="a price refresh was requested recently",
             headers={"Retry-After": str(max(1, math.ceil(wait)))},
         )
-    scheduler.request("manual")
+    scheduler.request("manual", requester_user_id=user_id)
     return PriceRefreshAccepted()
+
+
+@router.get("/providers", response_model=PriceProvidersRead)
+def get_price_providers(session: SessionDep, user: CurrentUser) -> PriceProvidersRead:
+    return get_user_provider_configs(session, user)
+
+
+@router.put("/providers", response_model=PriceProvidersRead)
+def put_price_providers(
+    payload: PriceProvidersUpdate,
+    session: SessionDep,
+    user: CurrentUser,
+) -> PriceProvidersRead:
+    try:
+        return update_user_provider_configs(session, user, payload)
+    except ProviderConfigForbiddenError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from None
+    except ProviderConfigValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from None

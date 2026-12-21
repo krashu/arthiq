@@ -52,6 +52,10 @@ _PII_KEYS: frozenset[str] = frozenset(
         "card_last4",
         "account_number",
         "account_no",
+        "api_key",
+        "api_key_encrypted",
+        "twelve_data_api_key",
+        "price_credentials_key",
     }
 )
 
@@ -181,6 +185,7 @@ def configure_logging() -> None:
         lg = logging.getLogger(name)
         lg.handlers.clear()
         lg.propagate = True
+        lg.disabled = False
 
 
 def get_logger(name: str | None = None) -> structlog.stdlib.BoundLogger:

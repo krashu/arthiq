@@ -42,15 +42,28 @@ class SimClock:
 
 
 class FakeProvider:
-    def __init__(self, name: str):
+    def __init__(self, name: str, *, api_key: str | None = None):
         self.name = name
+        self._api_key = api_key
         self.series: dict[str, list[PricePoint]] = {}
         self.splits: dict[str, list[SplitEvent]] = {}
         self.failures: dict[str, list[Exception]] = {}
         self.calls: list[tuple[str, date | None]] = []
+        self.api_keys_seen: list[str | None] = []
 
-    def fetch_history(self, symbol: str, start: date | None = None) -> FetchResult:
+    @property
+    def has_api_key(self) -> bool:
+        return self._api_key is not None
+
+    def fetch_history(
+        self,
+        symbol: str,
+        start: date | None = None,
+        *,
+        api_key: str | None = None,
+    ) -> FetchResult:
         self.calls.append((symbol, start))
+        self.api_keys_seen.append(api_key if api_key is not None else self._api_key)
         queue = self.failures.get(symbol) or self.failures.get("*")
         if queue:
             raise queue.pop(0)

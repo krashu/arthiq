@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import ssl
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date
 from email.utils import parsedate_to_datetime
 from fractions import Fraction
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
@@ -36,6 +37,18 @@ class InstrumentNotFound(ProviderError):
     """The host answered, and it does not know this symbol."""
 
     category: PriceErrorCategoryStr = "not_found"
+
+
+class ProviderAuthError(ProviderError):
+    """The host rejected credentials (e.g. HTTP 401 or invalid API key)."""
+
+    category: PriceErrorCategoryStr = "upstream"
+
+
+class PlanRestrictedError(ProviderError):
+    """Credentials are valid, but the subscription plan lacks access (e.g. HTTP 403)."""
+
+    category: PriceErrorCategoryStr = "upstream"
 
 
 class TransientUpstreamError(ProviderError):
@@ -84,7 +97,7 @@ class PriceProvider(Protocol):
         ...
 
 
-def _retry_after_seconds(response: httpx.Response) -> float | None:
+def retry_after_seconds(response: httpx.Response) -> float | None:
     raw = response.headers.get("Retry-After")
     if not raw:
         return None
@@ -114,6 +127,13 @@ def price_client(settings: Settings) -> httpx.Client:
     )
 
 
+def scrub_secret(text: str, secret: str | None) -> str:
+    """Replace any non-empty occurrence of ``secret`` in ``text`` with ``[redacted]``."""
+    if secret and secret in text:
+        return text.replace(secret, "[redacted]")
+    return text
+
+
 def _is_tls_failure(exc: BaseException) -> bool:
     """Whether an ``ssl.SSLError`` (certificate failures included) sits in the exception chain."""
     seen: set[int] = set()
@@ -130,12 +150,14 @@ def http_get(
     client: httpx.Client,
     url: str,
     *,
-    params: dict | None = None,
+    params: Mapping[str, Any] | None = None,
+    headers: Mapping[str, str] | None = None,
     blocked_statuses: frozenset[int] = frozenset({429, 403}),
+    raise_for_4xx: bool = True,
 ) -> httpx.Response:
     """GET with upstream failures mapped onto the provider exception types."""
     try:
-        response = client.get(url, params=params)
+        response = client.get(url, params=params, headers=headers)
     except httpx.TimeoutException as exc:
         raise TransientUpstreamError(f"timeout: {url}", category="network") from exc
     except httpx.TransportError as exc:
@@ -146,12 +168,13 @@ def http_get(
         raise TransientUpstreamError(f"network error: {exc}", category="network") from exc
 
     status = response.status_code
-    if status in blocked_statuses:
-        raise RateLimited(f"HTTP {status} from {url}", _retry_after_seconds(response))
-    if status == 404:
-        raise InstrumentNotFound(f"HTTP 404 from {url}")
     if status >= 500:
         raise TransientUpstreamError(f"HTTP {status} from {url}")
-    if status >= 400:
-        raise ProviderError(f"HTTP {status} from {url}")
+    if raise_for_4xx:
+        if status in blocked_statuses:
+            raise RateLimited(f"HTTP {status} from {url}", retry_after_seconds(response))
+        if status == 404:
+            raise InstrumentNotFound(f"HTTP 404 from {url}")
+        if status >= 400:
+            raise ProviderError(f"HTTP {status} from {url}")
     return response

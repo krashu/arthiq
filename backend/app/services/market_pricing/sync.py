@@ -8,7 +8,9 @@ due key in sequence, one commit per key. Instants are compared at sub-day precis
 
 from __future__ import annotations
 
+import inspect
 import threading
+import uuid
 from collections import defaultdict
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -16,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
-from typing import Literal
+from typing import Literal, Protocol, cast
 
 import httpx
 from sqlalchemy import func, select
@@ -26,7 +28,15 @@ from app.core import clock
 from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.log_config import get_logger
-from app.models import Benchmark, Instrument, InvestmentTransaction, MarketInstrument
+from app.core.secret_box import decrypt_secret
+from app.models import (
+    Benchmark,
+    Instrument,
+    InvestmentTransaction,
+    MarketInstrument,
+    User,
+    UserPriceProvider,
+)
 from app.models.investment_transaction import UNIT_SIGN
 from app.models.market_pricing import (
     PriceErrorCategoryStr,
@@ -35,6 +45,7 @@ from app.models.market_pricing import (
     PriceSyncTriggerStr,
 )
 from app.parsers import AmfiNavRow
+from app.services.auth_service import can_manage_credentials
 from app.services.fx_service import refresh_fx_rates
 
 from .money import to_micros
@@ -43,14 +54,17 @@ from .providers import (
     FetchResult,
     InstrumentNotFound,
     MfApiProvider,
+    PlanRestrictedError,
     PricePoint,
     PriceProvider,
+    ProviderAuthError,
     ProviderError,
     RateLimited,
+    TwelveDataProvider,
     YahooChartProvider,
     price_client,
 )
-from .providers.base import _is_tls_failure
+from .providers.base import _is_tls_failure, scrub_secret
 from .ratelimit import HostGate, default_host_policies
 from .sessions import (
     AMFI,
@@ -59,6 +73,20 @@ from .sessions import (
     deadline,
     latest_session,
     session_on_or_before,
+)
+from .stops import (
+    ENV_SCOPE,
+    blocked_category,
+    clear_stops_for_run,
+    mark_auth_stopped,
+    mark_rate_limited,
+    user_credential_scope,
+)
+from .stops import (
+    clear_rate_limit_stops as clear_rate_limit_stops,
+)
+from .stops import (
+    clear_user_provider_stops as clear_user_provider_stops,
 )
 from .store import (
     apply_fetch_result,
@@ -85,6 +113,7 @@ class TrackedKey:
     price_key: str  # canonical (resolve_price_key(...).price_key)
     role: KeyRole
     last_activity: date | None  # newest transaction date; set only when role == "closed"
+    owner_ids: frozenset[uuid.UUID] = field(default_factory=frozenset, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +178,7 @@ def tracked_keys(session: Session) -> list[TrackedKey]:
         net_units[inst.id] += UNIT_SIGN.get(txn_type, 0) * (units or Decimal(0))
         last_activity[inst.id] = max(newest, last_activity.get(inst.id, newest))
 
+    open_owners: dict[str, set[uuid.UUID]] = defaultdict(set)
     held: dict[str, TrackedKey] = {}
     for inst_id, inst in instruments.items():
         raw = price_key_for(inst)
@@ -156,9 +186,11 @@ def tracked_keys(session: Session) -> list[TrackedKey]:
         if key is None:
             continue
         is_open = net_units[inst_id] > 0
+        if is_open and inst.archived_at is None:
+            open_owners[key].add(inst.user_id)
         previous = held.get(key)
         if is_open or (previous is not None and previous.role == "open"):
-            held[key] = TrackedKey(key, "open", None)
+            held[key] = TrackedKey(key, "open", None, owner_ids=frozenset(open_owners[key]))
         else:
             newest = last_activity[inst_id]
             if previous is not None and previous.last_activity is not None:
@@ -271,14 +303,36 @@ _AMBIGUOUS_ISIN = "ISIN is listed under more than one AMFI scheme"
 _GATE = HostGate(default_host_policies())
 _RUN_LOCK = threading.Lock()  # rule 13: one run at a time
 
-_STOPS_LOCK = threading.Lock()
-_RATE_LIMITED: set[str] = set()  # hosts that answered 429/403, until the next slot or manual run
+
+class _KeyedProvider(Protocol):
+    name: str
+
+    def fetch_history(
+        self, symbol: str, start: date | None = None, *, api_key: str | None = None
+    ) -> FetchResult: ...
 
 
-def clear_rate_limit_stops() -> None:
-    """Let every host be called again. A ``slot`` or ``manual`` run does this first (rule 12)."""
-    with _STOPS_LOCK:
-        _RATE_LIMITED.clear()
+@dataclass(frozen=True, slots=True)
+class _UserProviderPref:
+    provider: str
+    enabled: bool
+    api_key_encrypted: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _EquityAttempt:
+    provider: str
+    scope: str
+    api_key: str | None = None
+    unavailable_reason: str | None = None
+
+
+def _accepts_api_key(provider: PriceProvider) -> bool:
+    try:
+        sig = inspect.signature(provider.fetch_history)
+    except (TypeError, ValueError):
+        return False
+    return "api_key" in sig.parameters
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +345,7 @@ class PriceSources:
     fx_client: httpx.Client
     fx_base_url: str
     gate: HostGate
+    twelvedata: TwelveDataProvider | PriceProvider | None = None
 
 
 class _RunStopped(Exception):
@@ -330,6 +385,11 @@ def price_sources_from_settings(
             fx_client=fx_client,
             fx_base_url=settings.frankfurter_base_url,
             gate=gate,
+            twelvedata=TwelveDataProvider(
+                client,
+                settings.twelve_data_base_url,
+                api_key=settings.twelve_data_api_key,
+            ),
         )
 
 
@@ -377,14 +437,21 @@ class _Run:
         now: Callable[[], datetime],
         stop: threading.Event | None,
         tally: _Tally,
+        *,
+        requester_user_id: uuid.UUID | None = None,
     ) -> None:
         self.session = session
         self.sources = sources
         self.now = now
         self.stop = stop
         self.tally = tally
-        self.overlap = timedelta(days=get_settings().price_refresh_overlap_days)
+        self.requester_user_id = requester_user_id
+        self.settings = get_settings()
+        self.overlap = timedelta(days=self.settings.price_refresh_overlap_days)
         self.run_stops: dict[str, PriceErrorCategoryStr] = {}  # network/tls: this run only
+        self.plan_restricted: set[tuple[str, str]] = set()  # (credential_scope, exchange)
+        self._user_auth_cache: dict[uuid.UUID, bool] = {}
+        self._user_providers_cache: dict[uuid.UUID, list[_UserProviderPref]] = {}
         self.bulk: bool | None = None  # None: not tried, True: loaded, False: failed this run
         self.died: set[str] = set()  # keys marked dead in this run: nothing revives them in it
 
@@ -454,6 +521,8 @@ class _Run:
         try:
             if resolved.asset_class == "mf":
                 written = self._mutual_fund(instrument, resolved, due_key)
+            elif resolved.asset_class == "equity" and not resolved.price_key.startswith("YAHOO:"):
+                written = self._equity(instrument, resolved, due_key)
             else:
                 written = self._yahoo(instrument, resolved, due_key)
         except _RunStopped:  # the stop arrived while the AMFI client was pausing
@@ -465,12 +534,199 @@ class _Run:
             bump_prices_version()
 
     def _yahoo(self, inst: MarketInstrument, resolved: ResolvedKey, due_key: DueKey) -> int:
-        if resolved.provider_symbol is None or self._blocked("yahoo"):
+        if resolved.provider_symbol is None or self._blocked("yahoo", ENV_SCOPE):
             return 0
         fetch = partial(
             self.sources.yahoo.fetch_history, resolved.provider_symbol, self._start(due_key)
         )
-        return self._apply(inst, due_key, self._fetch("yahoo", inst, due_key, fetch))
+        return self._apply(
+            inst, due_key, self._fetch("yahoo", inst, due_key, fetch), source="yahoo"
+        )
+
+    def _can_use_user_credentials(self, user_id: uuid.UUID) -> bool:
+        cached = self._user_auth_cache.get(user_id)
+        if cached is not None:
+            return cached
+        user = self.session.get(User, user_id)
+        allowed = user is not None and can_manage_credentials(user)
+        self._user_auth_cache[user_id] = allowed
+        return allowed
+
+    def _user_provider_prefs(self, user_id: uuid.UUID) -> list[_UserProviderPref]:
+        cached = self._user_providers_cache.get(user_id)
+        if cached is not None:
+            return cached
+        rows = self.session.scalars(
+            select(UserPriceProvider)
+            .where(UserPriceProvider.user_id == user_id)
+            .order_by(UserPriceProvider.priority.asc(), UserPriceProvider.id.asc())
+        ).all()
+        prefs = [
+            _UserProviderPref(
+                provider=row.provider,
+                enabled=row.enabled,
+                api_key_encrypted=row.api_key_encrypted,
+            )
+            for row in rows
+        ]
+        self._user_providers_cache[user_id] = prefs
+        return prefs
+
+    def _effective_user_for_key(self, due_key: DueKey) -> uuid.UUID | None:
+        owners = due_key.state.key.owner_ids
+        if (
+            self.requester_user_id is not None
+            and self.requester_user_id in owners
+            and self._can_use_user_credentials(self.requester_user_id)
+        ):
+            return self.requester_user_id
+        eligible = [uid for uid in owners if self._can_use_user_credentials(uid)]
+        if len(eligible) == 1:
+            return eligible[0]
+        return None
+
+    def _system_td_key(self) -> tuple[str | None, bool]:
+        if self.settings.twelve_data_api_key is not None:
+            return self.settings.twelve_data_api_key, True
+        td = self.sources.twelvedata
+        if td is not None and bool(getattr(td, "has_api_key", False)):
+            return None, True
+        return None, False
+
+    def _equity_attempts(self, due_key: DueKey) -> list[_EquityAttempt]:
+        effective_user = self._effective_user_for_key(due_key)
+        prefs = self._user_provider_prefs(effective_user) if effective_user is not None else []
+        attempts: list[_EquityAttempt] = []
+        sys_key, has_sys_key = self._system_td_key()
+
+        if prefs and effective_user is not None:
+            for pref in prefs:
+                if not pref.enabled:
+                    continue
+                if pref.provider == "yahoo":
+                    attempts.append(_EquityAttempt("yahoo", ENV_SCOPE))
+                elif pref.provider == "twelvedata":
+                    if self.sources.twelvedata is None:
+                        continue
+                    scope = user_credential_scope(effective_user)
+                    if pref.api_key_encrypted is not None:
+                        dec = decrypt_secret(pref.api_key_encrypted, settings=self.settings)
+                        if dec.plaintext is not None:
+                            attempts.append(
+                                _EquityAttempt("twelvedata", scope, api_key=dec.plaintext)
+                            )
+                        else:
+                            attempts.append(
+                                _EquityAttempt(
+                                    "twelvedata",
+                                    scope,
+                                    unavailable_reason="Twelve Data credentials require re-entry",
+                                )
+                            )
+                    elif has_sys_key:
+                        attempts.append(_EquityAttempt("twelvedata", ENV_SCOPE, api_key=sys_key))
+                    else:
+                        attempts.append(
+                            _EquityAttempt(
+                                "twelvedata",
+                                ENV_SCOPE,
+                                unavailable_reason="Twelve Data API key is not configured",
+                            )
+                        )
+            return attempts
+
+        for provider in self.settings.equity_providers:
+            if provider == "yahoo":
+                attempts.append(_EquityAttempt("yahoo", ENV_SCOPE))
+            elif provider == "twelvedata" and self.sources.twelvedata is not None and has_sys_key:
+                attempts.append(_EquityAttempt("twelvedata", ENV_SCOPE, api_key=sys_key))
+        return attempts
+
+    def _build_equity_call(
+        self, attempt: _EquityAttempt, resolved: ResolvedKey, due_key: DueKey
+    ) -> Callable[[], FetchResult]:
+        start = self._start(due_key)
+        if attempt.provider == "yahoo":
+            assert resolved.provider_symbol is not None
+            return partial(self.sources.yahoo.fetch_history, resolved.provider_symbol, start)
+        td = self.sources.twelvedata
+        assert td is not None
+        if attempt.api_key is not None and (
+            isinstance(td, TwelveDataProvider) or _accepts_api_key(td)
+        ):
+            keyed = cast("_KeyedProvider", td)
+            return partial(keyed.fetch_history, resolved.price_key, start, api_key=attempt.api_key)
+        return partial(td.fetch_history, resolved.price_key, start)
+
+    def _equity(self, inst: MarketInstrument, resolved: ResolvedKey, due_key: DueKey) -> int:
+        if resolved.provider_symbol is None:
+            return 0
+        attempts = self._equity_attempts(due_key)
+        if not attempts:
+            msg = "No equity price provider is configured"
+            self._log_failed(inst, "upstream", msg)
+            mark_error(self.session, inst, "upstream", msg)
+            self.tally.categories.add("upstream")
+            return 0
+
+        exchange = resolved.price_key.partition(":")[0]
+        not_found_messages: list[str] = []
+        non_not_found_failures: list[tuple[PriceErrorCategoryStr, str]] = []
+        skip_categories: list[PriceErrorCategoryStr] = []
+        all_not_found = True
+
+        for attempt in attempts:
+            if self._stopping():
+                return 0
+            if attempt.unavailable_reason is not None:
+                all_not_found = False
+                non_not_found_failures.append(("upstream", attempt.unavailable_reason))
+                continue
+
+            stop_cat = self._blocked_category(attempt.provider, attempt.scope)
+            if stop_cat is not None:
+                all_not_found = False
+                skip_categories.append(stop_cat)
+                continue
+
+            if (
+                attempt.provider == "twelvedata"
+                and (attempt.scope, exchange) in self.plan_restricted
+            ):
+                all_not_found = False
+                skip_categories.append("upstream")
+                continue
+
+            call = self._build_equity_call(attempt, resolved, due_key)
+            outcome = self._request_equity(attempt, inst, exchange, call)
+            if isinstance(outcome, FetchResult):
+                return self._apply(inst, due_key, outcome, source=attempt.provider)
+            if outcome is None:
+                return 0  # stopped during pacing wait
+            if isinstance(outcome, InstrumentNotFound):
+                not_found_messages.append(str(outcome))
+                continue
+            all_not_found = False
+            non_not_found_failures.append(outcome)
+
+        if self._stopping():
+            return 0
+        if all_not_found and len(not_found_messages) == len(attempts):
+            self._not_found(inst, due_key, not_found_messages[-1])
+            return 0
+
+        if non_not_found_failures:
+            cat, msg = non_not_found_failures[-1]
+            mark_error(self.session, inst, cat, msg)
+            self.tally.categories.add(cat)
+        elif not_found_messages and skip_categories:
+            cat = skip_categories[-1]
+            mark_error(self.session, inst, cat, not_found_messages[-1])
+            self.tally.categories.add(cat)
+        else:
+            for cat in skip_categories:
+                self.tally.categories.add(cat)
+        return 0
 
     def _mutual_fund(self, inst: MarketInstrument, resolved: ResolvedKey, due_key: DueKey) -> int:
         latest = due_key.state.latest_close
@@ -494,7 +750,7 @@ class _Run:
         return written
 
     def _from_mfapi(self, inst: MarketInstrument, resolved: ResolvedKey, due_key: DueKey) -> int:
-        if self._blocked("mfapi"):
+        if self._blocked("mfapi", ENV_SCOPE):
             return 0
         code = resolved.provider_symbol or inst.provider_symbol
         if code is None:  # an ISIN key: its scheme code comes from the bulk file
@@ -511,7 +767,7 @@ class _Run:
         outcome = self._request("mfapi", inst, fetch)
         if isinstance(outcome, InstrumentNotFound):
             return self._listed_or_not_found(inst, resolved, due_key, code, str(outcome))
-        return self._apply(inst, due_key, outcome)
+        return self._apply(inst, due_key, outcome, source="mfapi")
 
     def _listed_or_not_found(
         self, inst: MarketInstrument, resolved: ResolvedKey, due_key: DueKey, code: str, why: str
@@ -546,10 +802,19 @@ class _Run:
         latest = due_key.state.latest_close
         return None if due_key.backfill or latest is None else latest - self.overlap
 
-    def _apply(self, inst: MarketInstrument, due_key: DueKey, result: FetchResult | None) -> int:
+    def _apply(
+        self,
+        inst: MarketInstrument,
+        due_key: DueKey,
+        result: FetchResult | None,
+        *,
+        source: str | None = None,
+    ) -> int:
         if result is None:
             return 0
-        written = apply_fetch_result(self.session, inst, result)
+        written = apply_fetch_result(self.session, inst, result, source=source)
+        if source and inst.source != source:
+            inst.source = source
         self._attempted(inst, due_key, max((p.day for p in result.points), default=None))
         return written
 
@@ -564,25 +829,80 @@ class _Run:
 
     # -- hosts --------------------------------------------------------------
 
-    def _blocked(self, host: str) -> bool:
-        """Whether ``host`` is stopped. A skipped key adds the stop's category to the run."""
+    def _blocked_category(self, host: str, scope: str) -> PriceErrorCategoryStr | None:
         category = self.run_stops.get(host)
         if category is None:
-            with _STOPS_LOCK:
-                category = "rate_limited" if host in _RATE_LIMITED else None
+            category = blocked_category(host, scope)
+        return category
+
+    def _blocked(self, host: str, scope: str = ENV_SCOPE) -> bool:
+        """Whether ``host`` is stopped. A skipped key adds the stop's category to the run."""
+        category = self._blocked_category(host, scope)
         if category is not None:
             self.tally.categories.add(category)
         return category is not None
 
-    def _fail_host(self, host: str, exc: ProviderError) -> None:
-        self.tally.categories.add(exc.category)
+    def _record_host_stop(self, host: str, scope: str, exc: ProviderError) -> None:
         if isinstance(exc, RateLimited):
-            with _STOPS_LOCK:
-                _RATE_LIMITED.add(host)
-            logger.warning("price_host_rate_limited", host=host)
+            mark_rate_limited(host, scope)
+            logger.warning("price_host_rate_limited", host=host, scope=scope)
+        elif isinstance(exc, ProviderAuthError):
+            mark_auth_stopped(host, scope)
+            logger.warning("price_provider_auth_failed", host=host, scope=scope)
         elif exc.category in ("network", "tls"):
             self.run_stops[host] = exc.category
             logger.warning("price_host_unreachable", host=host, category=exc.category)
+
+    def _fail_host(self, host: str, exc: ProviderError, *, scope: str = ENV_SCOPE) -> None:
+        self.tally.categories.add(exc.category)
+        self._record_host_stop(host, scope, exc)
+
+    def _scrub_error(self, message: str, api_key: str | None = None) -> str:
+        msg = scrub_secret(message, api_key)
+        return scrub_secret(msg, self.settings.twelve_data_api_key)
+
+    def _request_equity(
+        self,
+        attempt: _EquityAttempt,
+        inst: MarketInstrument,
+        exchange: str,
+        call: Callable[[], FetchResult],
+    ) -> FetchResult | InstrumentNotFound | tuple[PriceErrorCategoryStr, str] | None:
+        """One paced equity request returning result, not-found, or scrubbed failure tuple."""
+        self.sources.gate.wait_turn(attempt.provider, self.stop)
+        if self._stopping():
+            return None
+        try:
+            return call()
+        except InstrumentNotFound as exc:
+            msg = self._scrub_error(str(exc), attempt.api_key)
+            self._log_failed(inst, "not_found", msg, provider=attempt.provider)
+            return InstrumentNotFound(msg)
+        except PlanRestrictedError as exc:
+            msg = self._scrub_error(str(exc), attempt.api_key)
+            self._log_failed(inst, "upstream", msg, provider=attempt.provider)
+            self.plan_restricted.add((attempt.scope, exchange))
+            logger.info(
+                "price_provider_plan_restricted",
+                provider=attempt.provider,
+                scope=attempt.scope,
+                exchange=exchange,
+            )
+            return ("upstream", msg)
+        except ProviderAuthError as exc:
+            msg = self._scrub_error(str(exc), attempt.api_key)
+            self._log_failed(inst, "upstream", msg, provider=attempt.provider)
+            self._record_host_stop(attempt.provider, attempt.scope, exc)
+            return ("upstream", msg)
+        except UnsupportedPriceKey as exc:
+            msg = self._scrub_error(str(exc), attempt.api_key)
+            self._log_failed(inst, "upstream", msg, provider=attempt.provider)
+            return ("upstream", msg)
+        except ProviderError as exc:
+            msg = self._scrub_error(str(exc), attempt.api_key)
+            self._log_failed(inst, exc.category, msg, provider=attempt.provider)
+            self._record_host_stop(attempt.provider, attempt.scope, exc)
+            return (exc.category, msg)
 
     def _request(
         self, host: str, inst: MarketInstrument, call: Callable[[], FetchResult]
@@ -598,10 +918,10 @@ class _Run:
         try:
             return call()
         except InstrumentNotFound as exc:
-            self._log_failed(inst, "not_found", str(exc))
+            self._log_failed(inst, "not_found", str(exc), provider=host)
             return exc
         except ProviderError as exc:
-            self._log_failed(inst, exc.category, str(exc))
+            self._log_failed(inst, exc.category, str(exc), provider=host)
             self._fail_host(host, exc)
             mark_error(self.session, inst, exc.category, str(exc))
         return None
@@ -617,10 +937,17 @@ class _Run:
         return outcome
 
     @staticmethod
-    def _log_failed(inst: MarketInstrument, category: str, message: str) -> None:
+    def _log_failed(
+        inst: MarketInstrument,
+        category: str,
+        message: str,
+        *,
+        provider: str | None = None,
+    ) -> None:
         logger.warning(
             "price_fetch_failed",
             price_key=inst.price_key,
+            provider=provider,
             category=category,
             error=message[:_LOGGED_ERROR_CHARS],
         )
@@ -727,13 +1054,21 @@ def _run_once(
     stop: threading.Event | None,
     now: Callable[[], datetime],
     cap: int,
+    requester_user_id: uuid.UUID | None = None,
 ) -> SyncResult:
     run_id = _open_run(session_factory, trigger, now)
     tally = _Tally()
     try:
         with session_factory() as session:
             try:
-                _Run(session, sources, now, stop, tally).run(trigger, cap)
+                _Run(
+                    session,
+                    sources,
+                    now,
+                    stop,
+                    tally,
+                    requester_user_id=requester_user_id,
+                ).run(trigger, cap)
             except Exception:
                 session.rollback()
                 raise
@@ -773,6 +1108,7 @@ def sync_prices(
     stop: threading.Event | None = None,
     now: Callable[[], datetime] = clock.utcnow,
     cap: int = BACKFILL_CAP,
+    requester_user_id: uuid.UUID | None = None,
 ) -> SyncResult:
     """One run: FX first, then each due key in sequence, one commit per key (rules 11 to 13).
 
@@ -790,10 +1126,10 @@ def sync_prices(
         return SyncResult(run_id=None, outcome=None, already_running=True)
     try:
         if trigger in ("slot", "manual"):
-            clear_rate_limit_stops()
+            clear_stops_for_run(trigger, requester_user_id)
         if sources is not None:
-            return _run_once(trigger, session_factory, sources, stop, now, cap)
+            return _run_once(trigger, session_factory, sources, stop, now, cap, requester_user_id)
         with price_sources_from_settings(stop=stop) as built:
-            return _run_once(trigger, session_factory, built, stop, now, cap)
+            return _run_once(trigger, session_factory, built, stop, now, cap, requester_user_id)
     finally:
         _RUN_LOCK.release()

@@ -14,7 +14,12 @@ import pytest
 
 from app.models import Instrument
 from app.models.instrument import AssetClassStr, ExchangeStr, class_has_feed
-from app.services.market_pricing.symbols import price_key_for, resolve_price_key
+from app.services.market_pricing.symbols import (
+    UnsupportedPriceKey,
+    price_key_for,
+    resolve_price_key,
+    resolve_twelvedata_symbol,
+)
 
 _INF_ISIN = "INF209KA12Z1"
 _OTHER_INF_ISIN = "INF879O01027"
@@ -144,3 +149,49 @@ def test_a_symbol_too_long_for_a_key_has_no_key() -> None:
     # resolve_price_key caps a key at 64 characters; price_key_for must not raise for callers
     # (status.py reads it without a guard).
     assert price_key_for(_instrument("indian_equity", "NSE", "X" * 70)) is None
+
+
+@pytest.mark.parametrize(
+    ("price_key", "symbol", "exchange", "currency"),
+    [
+        ("NASDAQ:AAPL", "AAPL", "NASDAQ", "USD"),
+        ("NYSE:BRK.B", "BRK.B", "NYSE", "USD"),
+        ("NYSEARCA:SPY", "SPY", "NYSEARCA", "USD"),
+        ("AMEX:DIA", "DIA", "AMEX", "USD"),
+        ("BATS:CBOE", "CBOE", "BATS", "USD"),
+        ("ARCA:VTI", "VTI", "ARCA", "USD"),
+        ("NSE:RELIANCE", "RELIANCE", "NSE", "INR"),
+        ("NSE:GOLDBEES", "GOLDBEES", "NSE", "INR"),
+        ("BSE:500325", "500325", "BSE", "INR"),
+        ("BSE:RELIANCE", "RELIANCE", "BSE", "INR"),
+    ],
+)
+def test_resolve_twelvedata_symbol_supported(
+    price_key: str,
+    symbol: str,
+    exchange: str | None,
+    currency: str,
+) -> None:
+    td = resolve_twelvedata_symbol(price_key)
+    assert (td.symbol, td.exchange, td.currency) == (symbol, exchange, currency)
+
+
+@pytest.mark.parametrize(
+    "price_key",
+    [
+        "INF209KA12Z1",
+        "AMFI:122639",
+        "FX:USDINR",
+        "INDEX:NSEI",
+        "YAHOO:AAPL",
+        "YAHOO:VOO",
+        "YAHOO:CSPX.L",
+        "YAHOO:BRK-B",
+        "YAHOO:BRK.B",
+        "YAHOO:TCS.NS",
+        "UNKNOWN:FOO",
+    ],
+)
+def test_resolve_twelvedata_symbol_rejects_unsupported(price_key: str) -> None:
+    with pytest.raises(UnsupportedPriceKey):
+        resolve_twelvedata_symbol(price_key)

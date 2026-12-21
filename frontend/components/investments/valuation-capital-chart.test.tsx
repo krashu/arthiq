@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ValuationCapitalChart } from "./valuation-capital-chart";
 import { renderWithProviders, screen, userEvent } from "@/tests/helpers/test-utils";
 import type { PortfolioTimeseriesPoint } from "@/lib/api/portfolio-timeseries";
@@ -27,6 +27,15 @@ const mockPoints: PortfolioTimeseriesPoint[] = [
 ];
 
 describe("ValuationCapitalChart", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("renders valuation chart with latest portfolio value and de-jargonized legend", () => {
     renderWithProviders(
       <ValuationCapitalChart

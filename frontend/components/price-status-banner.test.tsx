@@ -41,6 +41,27 @@ describe("PriceStatusBanner (components/price-status-banner.tsx)", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the network and upstream lines", async () => {
+    serve({
+      ...mockPriceStatus,
+      last_run: {
+        ...mockPriceStatus.last_run!,
+        outcome: "partial",
+        error_categories: ["network", "upstream"],
+      },
+    });
+    renderWithProviders(<PriceStatusBanner />);
+
+    expect(
+      await screen.findByText("Price feeds could not be reached."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "A price feed returned an error; it will be tried again at the next refresh.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("names the symbols behind a not_found error", async () => {
     serve({
       ...mockPriceStatus,

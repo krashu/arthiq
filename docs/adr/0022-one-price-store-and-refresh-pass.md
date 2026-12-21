@@ -2,16 +2,20 @@
 
 **Status**: Accepted
 **Date**: 2026-12-06 (decided)
+**Revised**: 2026-12-21
 **Scope**: PRD §F7, §F8, §F9 · `app/services/market_pricing/` (`symbols.price_key_for`,
-`sessions`, `sync.sync_prices`, `scheduler`, `book.PriceBook`, `store`),
-`app/models/market_pricing.py`, `app/models/instrument.py` (`Instrument.pricing_mode`,
-`class_has_feed`),
-`app/parsers/`, `app/services/fx_service.py` (`resolve_fx_rate_to_inr`), `app/api/v1/prices.py`,
-`app/main.py` (`lifespan`), `app/services/holdings_service.py`, `app/services/rebalancing_service.py`,
-`app/services/performance_service.py`, `app/services/portfolio_analytics_service.py`,
-`app/services/net_worth_service.py`, `app/services/demo_seed.py`
+`symbols.resolve_twelvedata_symbol`, `sessions`, `sync.sync_prices`, `scheduler`, `stops`,
+`provider_config`, `providers/`, `book.PriceBook`, `store`),
+`app/models/market_pricing.py`, `app/models/price_provider.py`,
+`app/models/instrument.py` (`Instrument.pricing_mode`, `class_has_feed`),
+`app/parsers/`, `app/core/secret_box.py`, `app/services/fx_service.py` (`resolve_fx_rate_to_inr`),
+`app/api/v1/prices.py`, `app/main.py` (`lifespan`),
+`alembic/versions/0002_user_price_providers.py`, `app/services/holdings_service.py`,
+`app/services/rebalancing_service.py`, `app/services/performance_service.py`,
+`app/services/portfolio_analytics_service.py`, `app/services/net_worth_service.py`,
+`app/services/demo_seed.py`
 **Supersedes / Related**: ADR-0021 (shared price store), ADR-0016 (stamped FX rate), ADR-0003
-(global tables), ADR-0001 (portability)
+(multi-user auth, global tables, `user_price_providers`), ADR-0001 (portability)
 
 ## Decision
 
@@ -33,9 +37,14 @@ day.
    - A share, ETF or `gold` on NSE or BSE uses `EXCHANGE:SYMBOL`, also with an `INF` ISIN.
    - A US class uses `EXCHANGE:SYMBOL` on NASDAQ or NYSE, and `YAHOO:<ticker>` on any other
      exchange, with the ticker as the user typed it. Record a US share class such as `BRK.B` on
-     NASDAQ or NYSE: only those keys change the dot to the Yahoo dash.
+     NASDAQ or NYSE: only those keys change the dot to the Yahoo dash. `YAHOO:<ticker>` keys stay
+     on the direct Yahoo route (skipping configurable `_equity()` providers such as Twelve Data)
+     because `exchange="OTHER"` carries verbatim Yahoo symbols — including foreign suffixes such as
+     `CSPX.L` or explicit class dashes — without an exchange code to disambiguate them upstream.
    - `bond`, `fd`, `nps`, `other`, and `gold` off an exchange get no key. —
-   *Enforced by*: service · *Locked by*: `tests/services/test_price_keys.py::test_routing_table`
+   *Enforced by*: service · *Locked by*: `tests/services/test_price_keys.py::test_routing_table`,
+   `tests/services/test_price_keys.py::test_resolve_twelvedata_symbol_rejects_unsupported`,
+   `tests/services/test_price_sync.py::test_mf_fx_index_and_yahoo_prefix_never_route_to_twelvedata`
 3. Each instrument has a pricing mode, `market` or `manual`. A new instrument gets `market` when its
    class has a feed. The API refuses `market` for an instrument without a feed (422). A `market`
    instrument without a price key, such as a fund without its ISIN, has no market price, and rule 4
@@ -77,18 +86,35 @@ day.
     keys: open positions first, then benchmarks, then closed positions. A not-found answer counts once
     for each session, and a key that is not found in 3 sessions becomes `dead`. Slot, boot and nudge
     runs skip a dead key, and a `POST /prices/refresh` run tries it again. A close for the key, or
-    its row in the AMFI file, makes a dead key live again. — *Enforced by*: service · *Locked by*:
+    its row in the AMFI file, makes a dead key live again. Exchange-qualified equities and ETFs
+    (`NSE:`, `BSE:`, `NASDAQ:`, `NYSE:`) try the owner/requester's ordered enabled providers from
+    `user_price_providers` (`yahoo`, `twelvedata`, falling back to `PRICE_EQUITY_PROVIDERS` and
+    `TWELVE_DATA_API_KEY`; demo and guest accounts ignore DB provider overrides). The first `ok`
+    attempt supplies the close and updates `source`; `not_found_count` increments only when every
+    attempted provider returns `not_found`. Plan-restricted `(credential_scope, exchange)` pairs
+    are memoized for the run so subsequent keys on that pair skip with zero sleep. —
+    *Enforced by*: service · *Locked by*:
     `tests/services/test_price_sync.py::test_backfill_cap_and_order`,
     `::test_not_found_in_three_sessions_goes_dead`,
-    `::test_a_manual_run_retries_dead_keys_and_a_success_revives_them`
+    `::test_a_manual_run_retries_dead_keys_and_a_success_revives_them`,
+    `::test_fallback_yahoo_to_twelvedata_recovers_with_ok_and_updates_source`,
+    `::test_plan_restricted_nse_bse_cache_skips_remaining_keys_with_zero_sleep`,
+    `::test_not_found_count_attribution_across_fallbacks`,
+    `::test_multi_owner_and_requester_key_isolation`,
+    `::test_demo_user_db_provider_config_is_ignored`
 11. A run fetches FX first, then each due key in sequence with a pause between requests to one host.
     A nudge run skips FX, because stamping a trade already fetched the dates it needs (rule 6).
     It commits each key in its own transaction and checks its stop event between keys. —
     *Enforced by*: service · *Locked by*: `tests/services/test_price_sync.py::test_stop_between_keys`
-12. A 429 or 403 response stops the host until the next daily slot, a `POST /prices/refresh`, or a
-    restart: the stop is kept in memory. A network or TLS failure stops the host until the end of the
-    run. — *Enforced by*: service ·
-    *Locked by*: `tests/services/test_price_sync.py::test_host_stops`
+12. A 429, 403, or upstream auth failure stops `(provider, credential_scope)` until the next daily
+    slot, a `POST /prices/refresh`, or a restart: stops live in memory (`stops.py`) keyed by owner
+    scope (`user:<id>`) or `"env"` so one tenant's bad/rate-limited credential does not halt another
+    tenant or environment runs. Material updates via `PUT /api/v1/prices/providers` clear that
+    user's scoped stops and reset non-not-found `failing` instruments. A network or TLS failure
+    stops that scoped provider until the end of the run. — *Enforced by*: service, API ·
+    *Locked by*: `tests/services/test_price_sync.py::test_host_stops`,
+    `tests/services/test_price_sync.py::test_scoped_401_and_429_isolate_tenants_and_env_scope`,
+    `tests/api/test_prices.py::test_providers_material_update_clears_scoped_stops_and_resets_failing_instruments`
 13. One run happens at a time, behind an in-process lock. Triggers that arrive during a run wait for
     it, and the scheduler takes them in this order: one manual run, one nudge run, then a slot that
     passed in the meantime. Repeated triggers of one kind merge into one run. — *Enforced by*:
@@ -118,10 +144,14 @@ day.
 20. Seed code for the demo account and guest sandboxes writes no row to a global table. —
     *Enforced by*: service · *Locked by*: `tests/services/test_demo_seed.py::test_seed_writes_no_global_rows`
 21. Feed payloads parse in `app/parsers/`. The Yahoo parser drops a bar whose session has not closed,
-    and drops the bars of today and later when the payload has no trading period. The AMFI index
-    withholds an ISIN that NAVAll lists under two scheme codes. The sync then keeps an error on the
-    key and does not count it as not found. When mfapi does not find a fund that NAVAll lists, the
-    NAVAll row is the close. — *Enforced by*: parser, service · *Locked by*:
+    and drops the bars of today and later when the payload has no trading period. The Twelve Data
+    provider requests `/time_series?interval=1day&adjust=none&outputsize=5000&order=ASC`
+    (unadjusted closes) and drops unclosed session bars via `latest_closed_day`. Note: live Twelve
+    Data pagination when `start_date` is omitted on a ticker with >5,000 trading days has not been
+    tested against the live API. The AMFI index withholds an ISIN that NAVAll lists under two
+    scheme codes. The sync then keeps an error on the key and does not count it as not found. When
+    mfapi does not find a fund that NAVAll lists, the NAVAll row is the close. — *Enforced by*:
+    parser, service · *Locked by*:
     `tests/parsers/test_amfi_navall.py::test_same_isin_on_two_scheme_codes_is_ambiguous_even_with_equal_navs`,
     `tests/parsers/test_yahoo_chart.py::test_without_trading_period_today_and_later_bars_are_dropped`,
     `tests/services/test_price_sync.py::test_an_ambiguous_isin_is_recorded_without_counting_towards_dead`
@@ -182,3 +212,7 @@ stops a host at the first block.
 - 2026-12-06 — Proposed.
 - 2026-12-06 — Accepted. Rules 2, 3, 6 to 10, 12 to 14, 17 and 21 restated to match the code after
   review.
+- 2026-12-21 — Updated Rules 2, 10, 12, and 21 for multi-provider equity routing (`twelvedata`),
+  `user_price_providers` credential resolution, credential-scoped stops, Yahoo-only `YAHOO:*`
+  (`exchange="OTHER"`) routing rationale, and Twelve Data `outputsize=5000&order=ASC` live-pagination
+  caveat.

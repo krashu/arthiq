@@ -380,7 +380,7 @@ def create_investment_csv_import(
         invalidate_portfolio_cache(user_id)
     session.commit()
     if result.txns_imported > 0 and scheduler is not None:  # ADR-0022 rule 14
-        scheduler.request("nudge")
+        scheduler.request("nudge", requester_user_id=user_id)
     return InvestmentCsvImportSummary.model_validate(result)
 
 

@@ -15,6 +15,7 @@ from datetime import time
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from pydantic import ValidationError
 from sqlalchemy.engine import make_url
 
@@ -226,3 +227,64 @@ def test_price_user_agent_defaults_to_windows_chrome(monkeypatch: pytest.MonkeyP
     assert "Windows NT 10.0; Win64; x64" in ua
     assert "Chrome/" in ua
     assert "X11; Linux" not in ua
+
+
+def test_price_provider_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "PRICE_CREDENTIALS_KEY",
+        "TWELVE_DATA_BASE_URL",
+        "TWELVE_DATA_API_KEY",
+        "PRICE_EQUITY_PROVIDERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    s = Settings(_env_file=None, cors_allowed_origins=_VALID_CORS)
+    assert s.price_credentials_key is None
+    assert s.twelve_data_base_url == "https://api.twelvedata.com"
+    assert s.twelve_data_api_key is None
+    assert s.price_equity_providers == "yahoo,twelvedata"
+    assert s.equity_providers == ["yahoo", "twelvedata"]
+
+
+def test_blank_price_credentials_and_api_key_treated_as_none() -> None:
+    s = Settings(
+        _env_file=None,
+        price_credentials_key="",
+        twelve_data_api_key="   ",
+        cors_allowed_origins=_VALID_CORS,
+    )
+    assert s.price_credentials_key is None
+    assert s.twelve_data_api_key is None
+
+
+def test_valid_price_credentials_key_accepted() -> None:
+    key = Fernet.generate_key().decode("ascii")
+    s = Settings(_env_file=None, price_credentials_key=key, cors_allowed_origins=_VALID_CORS)
+    assert s.price_credentials_key == key
+
+
+@pytest.mark.parametrize("bad_key", ["not-a-fernet-key", "abc123", "A" * 44])
+def test_invalid_price_credentials_key_rejected(bad_key: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None, price_credentials_key=bad_key, cors_allowed_origins=_VALID_CORS)
+    assert bad_key not in exc_info.value.errors()[0]["msg"]
+
+
+def test_equity_providers_deduplicated_and_ordered() -> None:
+    s = Settings(
+        _env_file=None,
+        price_equity_providers=" TwelveData , yahoo , twelvedata , ",
+        cors_allowed_origins=_VALID_CORS,
+    )
+    assert s.equity_providers == ["twelvedata", "yahoo"]
+
+
+@pytest.mark.parametrize("raw,expected", [("yahoo", ["yahoo"]), ("twelvedata", ["twelvedata"])])
+def test_equity_providers_single_provider_valid(raw: str, expected: list[str]) -> None:
+    s = Settings(_env_file=None, price_equity_providers=raw, cors_allowed_origins=_VALID_CORS)
+    assert s.equity_providers == expected
+
+
+@pytest.mark.parametrize("raw", ["", " , ", "yahoo,alphavantage", "unknown"])
+def test_equity_providers_empty_or_unknown_rejected(raw: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, price_equity_providers=raw, cors_allowed_origins=_VALID_CORS)

@@ -9,6 +9,8 @@ import type {
   LabelRead,
   MerchantAliasRead,
   MerchantRuleRead,
+  PriceProvidersRead,
+  PriceProvidersUpdate,
   PriceStatus,
   RuleWriteResult,
   StatementIssuer,
@@ -278,6 +280,31 @@ export const mockPriceStatus: PriceStatus = {
     error_categories: [],
   },
   instruments: [],
+};
+
+/** Default `GET /prices/providers`: Yahoo primary, Twelve Data disabled without key. */
+export const mockPriceProviders: PriceProvidersRead = {
+  can_manage: true,
+  providers: [
+    {
+      provider: "yahoo",
+      priority: 0,
+      enabled: true,
+      has_api_key: false,
+      api_key_hint: null,
+      has_system_key: false,
+      needs_reentry: false,
+    },
+    {
+      provider: "twelvedata",
+      priority: 1,
+      enabled: false,
+      has_api_key: false,
+      api_key_hint: null,
+      has_system_key: false,
+      needs_reentry: false,
+    },
+  ],
 };
 
 export const mockInvestmentAccounts: InvestmentAccountRead[] = [
@@ -758,6 +785,42 @@ export const handlers = [
   http.post("*/api/v1/prices/refresh", () => {
     return HttpResponse.json({ accepted: true }, { status: 202 });
   }),
+  http.get("*/api/v1/prices/providers", () => {
+    return HttpResponse.json(mockPriceProviders);
+  }),
+  http.put("*/api/v1/prices/providers", async ({ request }) => {
+    const body = (await request.json()) as PriceProvidersUpdate;
+    const providers = body.providers.map((item, index) => {
+      const prev = mockPriceProviders.providers.find(
+        (p) => p.provider === item.provider,
+      );
+      const isTd = item.provider === "twelvedata";
+      const cleared = Boolean(item.clear_api_key);
+      const supplied = item.api_key?.trim() || null;
+      const hasKey = isTd && !cleared && (supplied !== null || Boolean(prev?.has_api_key));
+      const hint =
+        isTd && !cleared
+          ? supplied
+            ? supplied.length <= 4
+              ? "****"
+              : `****${supplied.slice(-4)}`
+            : (prev?.api_key_hint ?? null)
+          : null;
+      return {
+        provider: item.provider,
+        priority: index,
+        enabled: item.enabled ?? true,
+        has_api_key: hasKey,
+        api_key_hint: hint,
+        has_system_key: prev?.has_system_key ?? false,
+        needs_reentry: false,
+      };
+    });
+    return HttpResponse.json({
+      can_manage: mockPriceProviders.can_manage,
+      providers,
+    });
+  }),
 
   // --- Investment Accounts Endpoints (ADR-0019) ---
   http.get("*/api/v1/investment-accounts", () => {
@@ -773,7 +836,6 @@ export const handlers = [
     return HttpResponse.json(
       {
         id: 99,
-        user_id: "u-test-1",
         name: body.name ?? "New Account",
         account_type: body.account_type ?? "demat",
         provider: body.provider ?? "zerodha",

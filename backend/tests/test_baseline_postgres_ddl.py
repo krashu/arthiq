@@ -15,13 +15,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 
 # app.models, not app.models.base: importing the package registers every table on the metadata.
 from app.models import Base
 
-BASELINE = Path(__file__).parent.parent / "alembic" / "versions" / "0001_baseline.py"
+BACKEND_ROOT = Path(__file__).parent.parent
 
 _CREATE_TABLE = re.compile(r"^CREATE TABLE (\w+) \(", re.S)
 _ALTER_TABLE = re.compile(r"^ALTER TABLE (\w+) ADD ", re.S)
@@ -35,22 +37,29 @@ def _cols(text: str) -> frozenset[str]:
 
 
 def _render_postgres_ddl(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    spec = importlib.util.spec_from_file_location("baseline_0001", BASELINE)
-    assert spec and spec.loader
-    baseline = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(baseline)
+    cfg = Config(str(BACKEND_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
+    revisions = list(ScriptDirectory.from_config(cfg).walk_revisions("base", "heads"))
+    revisions.reverse()  # base -> head
 
     buf = io.StringIO()
     ctx = MigrationContext.configure(
         dialect_name="postgresql",
         opts={"as_sql": True, "output_buffer": buf, "target_metadata": Base.metadata},
     )
-    # Offline mode has no connection: the baseline only reads the dialect off it, and the seed
-    # (the one thing that executes) is DML that FK ordering doesn't depend on.
+    # Offline mode has no connection: migrations only read the dialect off it, and the baseline
+    # seed (the one thing that executes) is DML that FK ordering doesn't depend on.
     monkeypatch.setattr(Operations, "get_bind", lambda self: SimpleNamespace(dialect=ctx.dialect))
-    monkeypatch.setattr(baseline, "_seed", lambda bind: None)
+
     with Operations.context(ctx):
-        baseline.upgrade()
+        for rev in revisions:
+            spec = importlib.util.spec_from_file_location(f"mig_{rev.revision}", rev.path)
+            assert spec and spec.loader
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if hasattr(mod, "_seed"):
+                monkeypatch.setattr(mod, "_seed", lambda bind: None)
+            mod.upgrade()
     return [s.strip() for s in buf.getvalue().split(";") if s.strip()]
 
 

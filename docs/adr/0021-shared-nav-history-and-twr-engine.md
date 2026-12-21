@@ -68,7 +68,7 @@ If historical NAV/prices were stored per-user on individual `instruments`:
    $\text{nav\_micros} = \text{round}(\text{Decimal}(\text{nav}) \times 10{,}000)$.
    Example: NAV ₹245.6789 $\to$ `2456789` micro-units $\to$ `24568` paise.
 4. **Sparse storage; no synthetic calendar days.**
-   Rows exist only for dates with published closing prices from upstream feeds (`amfi`, `mfapi`, `yahoo`).
+   Rows exist only for dates with published closing prices from upstream feeds (`amfi`, `mfapi`, `yahoo`, `twelvedata`).
 5. **LOCF applied in-memory at read/evaluation time.**
    When pricing an instrument for a date without a direct quote (e.g., Sunday), the latest quote on or before
    that date is carried forward in memory. If no quote exists on or prior to the date, the price is resolved
@@ -95,3 +95,4 @@ If historical NAV/prices were stored per-user on individual `instruments`:
 - 2026-11-21 — Accepted.
 - 2026-12-06 — Table names, the price key, the feed list and the ingestion rule now match the code.
   ADR-0022 owns the refresh and the valuation reads.
+- 2026-12-21 — Added `twelvedata` to the upstream equity feed list (ADR-0022).

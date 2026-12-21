@@ -6,8 +6,10 @@ from .providers.amfi import AmfiBulkClient
 from .providers.base import (
     FetchResult,
     InstrumentNotFound,
+    PlanRestrictedError,
     PricePoint,
     PriceProvider,
+    ProviderAuthError,
     ProviderError,
     RateLimited,
     SplitEvent,
@@ -15,6 +17,7 @@ from .providers.base import (
     price_client,
 )
 from .providers.mfapi import MfApiProvider
+from .providers.twelvedata import TwelveDataProvider
 from .providers.yahoo import YahooChartProvider
 from .query import (
     FilledPoint,
@@ -42,9 +45,11 @@ from .store import (
 )
 from .symbols import (
     ResolvedKey,
+    TwelveDataSymbol,
     UnsupportedPriceKey,
     is_isin,
     resolve_price_key,
+    resolve_twelvedata_symbol,
 )
 
 __all__ = [
@@ -55,15 +60,19 @@ __all__ = [
     "HostPolicy",
     "InstrumentNotFound",
     "MfApiProvider",
+    "PlanRestrictedError",
     "PriceBook",
     "PricePoint",
     "PriceProvider",
+    "ProviderAuthError",
     "ProviderError",
     "RateLimited",
     "ResolvedKey",
     "SCALE",
     "SplitEvent",
     "TransientUpstreamError",
+    "TwelveDataProvider",
+    "TwelveDataSymbol",
     "UnsupportedPriceKey",
     "Valuation",
     "YahooChartProvider",
@@ -87,6 +96,7 @@ __all__ = [
     "record_point",
     "record_splits",
     "resolve_price_key",
+    "resolve_twelvedata_symbol",
     "split_adjust",
     "split_factor",
     "splits_for",

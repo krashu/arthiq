@@ -40,6 +40,14 @@ class ResolvedKey:
     currency: str
 
 
+@dataclass(frozen=True, slots=True)
+class TwelveDataSymbol:
+    price_key: str
+    symbol: str
+    exchange: str | None
+    currency: str
+
+
 def is_isin(value: str) -> bool:
     return bool(_ISIN.match(value))
 
@@ -89,6 +97,37 @@ def resolve_price_key(price_key: str) -> ResolvedKey:
         currency = "INR" if ticker in {"^NSEI", "^BSESN", "^NSEBANK", "^CRSLDX"} else "USD"
         return ResolvedKey(f"INDEX:{ticker[1:]}", "index", "yahoo", ticker, currency)
     raise UnsupportedPriceKey(f"{price_key!r}: unknown exchange prefix {prefix!r}")
+
+
+def resolve_twelvedata_symbol(price_key: str) -> TwelveDataSymbol:
+    """Map a fin-tracker ``price_key`` to Twelve Data ``(symbol, exchange, currency)``.
+
+    Additive helper for Twelve Data: leaves :func:`resolve_price_key` unchanged.
+    Rejects ``mf``, ``fx``, ``index``, and ``YAHOO:*`` keys so ``YAHOO:*`` stays
+    Yahoo-only (matching sync routing in :mod:`app.services.market_pricing.sync`).
+    """
+    resolved = resolve_price_key(price_key)
+    if resolved.asset_class != "equity":
+        raise UnsupportedPriceKey(
+            f"{price_key!r}: Twelve Data does not support {resolved.asset_class}"
+        )
+
+    prefix, _, raw_symbol = resolved.price_key.partition(":")
+    if prefix in ("NSE", "BSE"):
+        return TwelveDataSymbol(
+            price_key=resolved.price_key,
+            symbol=raw_symbol,
+            exchange=prefix,
+            currency="INR",
+        )
+    if prefix in _US_EXCHANGES:
+        return TwelveDataSymbol(
+            price_key=resolved.price_key,
+            symbol=raw_symbol,
+            exchange=prefix,
+            currency="USD",
+        )
+    raise UnsupportedPriceKey(f"{price_key!r}: unsupported Twelve Data prefix {prefix!r}")
 
 
 def price_key_for(inst: Instrument) -> str | None:

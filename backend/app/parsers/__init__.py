@@ -20,6 +20,8 @@ Public surface for importers downstream (import_service, API routes):
 * :func:`build_isin_index` + :class:`AmfiIndex` — ISIN / scheme-code lookup over NAVAll rows.
 * :func:`parse_yahoo_chart` + :class:`YahooChart` / :class:`YahooChartParseError` /
   :class:`YahooChartNotFound` — Yahoo v8 chart parser (ADR-0022 rule 21).
+* :func:`parse_twelvedata_series` + :class:`TwelveDataSeries` / :class:`TwelveDataParseError`
+  — Twelve Data ``/time_series`` parser.
 """
 
 from app.parsers.amfi_navall import (
@@ -55,6 +57,17 @@ from app.parsers.investment_csv import (
 )
 from app.parsers.mfapi import MfApiNavRow, MfApiNoData, MfApiParseError, parse_mfapi_navs
 from app.parsers.sbi_bank import SbiBank
+from app.parsers.twelvedata import (
+    TwelveDataAuthError,
+    TwelveDataBar,
+    TwelveDataCurrencyMismatchError,
+    TwelveDataNotFoundError,
+    TwelveDataParseError,
+    TwelveDataPlanRestrictedError,
+    TwelveDataRateLimitError,
+    TwelveDataSeries,
+    parse_twelvedata_series,
+)
 from app.parsers.yahoo_chart import (
     YahooChart,
     YahooChartNotFound,
@@ -87,6 +100,14 @@ __all__ = [
     "SbiBank",
     "StatementParser",
     "StatementSummary",
+    "TwelveDataAuthError",
+    "TwelveDataBar",
+    "TwelveDataCurrencyMismatchError",
+    "TwelveDataNotFoundError",
+    "TwelveDataParseError",
+    "TwelveDataPlanRestrictedError",
+    "TwelveDataRateLimitError",
+    "TwelveDataSeries",
     "TxnType",
     "UnsupportedFileFormatError",
     "YahooChart",
@@ -98,5 +119,6 @@ __all__ = [
     "parse_investment_file",
     "parse_mfapi_navs",
     "parse_navall",
+    "parse_twelvedata_series",
     "parse_yahoo_chart",
 ]

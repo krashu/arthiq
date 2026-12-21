@@ -355,7 +355,7 @@ def create_investment_transaction(
     invalidate_portfolio_cache(user_id)
     session.commit()
     if scheduler is not None:  # a new instrument may need its price history (ADR-0022 rule 14)
-        scheduler.request("nudge")
+        scheduler.request("nudge", requester_user_id=user_id)
     session.refresh(txn)
     return txn
 
@@ -444,7 +444,7 @@ def create_reinvestment(
     invalidate_portfolio_cache(user_id)
     session.commit()
     if scheduler is not None:
-        scheduler.request("nudge")
+        scheduler.request("nudge", requester_user_id=user_id)
     session.refresh(dividend)
     session.refresh(buy)
     return {"dividend": dividend, "buy": buy}

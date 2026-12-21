@@ -31,6 +31,7 @@ from app.models import (
     Transaction,
     TransactionLabel,
     User,
+    UserPriceProvider,
 )
 
 
@@ -86,6 +87,7 @@ def teardown_user(session: Session, user_id: UUID) -> None:
         delete(Category).where(Category.user_id == user_id, Category.parent_id.is_(None))
     )
 
-    # Phase 6: Delete auth sessions and the user record
+    # Phase 6: Delete user provider configs, auth sessions, and the user record
+    session.execute(delete(UserPriceProvider).where(UserPriceProvider.user_id == user_id))
     session.execute(delete(RefreshSession).where(RefreshSession.user_id == user_id))
     session.execute(delete(User).where(User.id == user_id))

@@ -443,3 +443,60 @@ def test_wide_event_route_keeps_param_placeholder(client: TestClient) -> None:
     assert len(completed) == 1
     assert completed[0]["route"] == "/api/v1/imports/{batch_id}/candidates"
     assert "999999" not in completed[0]["route"]
+
+
+def test_pii_processor_masks_provider_secret_keys() -> None:
+    payload = {
+        "api_key": "td-secret-1234",
+        "api_key_encrypted": "gAAAAABencrypted",
+        "twelve_data_api_key": "env-secret-5678",
+        "price_credentials_key": "fernet-secret",
+        "nested": [{"api_key": "inner-secret"}],
+        "provider": "twelvedata",
+    }
+    out = mask_pii(None, "info", payload)
+    assert out["api_key"] == "***"
+    assert out["api_key_encrypted"] == "***"
+    assert out["twelve_data_api_key"] == "***"
+    assert out["price_credentials_key"] == "***"
+    assert out["nested"] == [{"api_key": "***"}]
+    assert out["provider"] == "twelvedata"
+
+
+def test_price_providers_routes_never_log_secrets(
+    unauth_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sys_secret = "system-env-secret-zzzz"
+    user_secret = "user-api-secret-xyzw"
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", sys_secret)
+    get_settings.cache_clear()
+    try:
+        reg = unauth_client.post(
+            "/api/v1/auth/register",
+            json={"email": "log-prov@example.com", "password": "strong-password-123"},
+        )
+        assert reg.status_code == 201, reg.text
+
+        with structlog.testing.capture_logs() as logs:
+            put_resp = unauth_client.put(
+                "/api/v1/prices/providers",
+                json={
+                    "providers": [
+                        {"provider": "twelvedata", "enabled": True, "api_key": user_secret},
+                        {"provider": "yahoo", "enabled": True},
+                    ]
+                },
+            )
+            get_resp = unauth_client.get("/api/v1/prices/providers")
+
+        assert put_resp.status_code == 200, put_resp.text
+        assert get_resp.status_code == 200, get_resp.text
+        serialized_logs = repr(logs)
+        assert user_secret not in serialized_logs
+        assert sys_secret not in serialized_logs
+        assert user_secret not in put_resp.text
+        assert sys_secret not in put_resp.text
+        assert user_secret not in get_resp.text
+        assert sys_secret not in get_resp.text
+    finally:
+        get_settings.cache_clear()

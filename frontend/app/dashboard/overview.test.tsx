@@ -1,11 +1,20 @@
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Overview } from "./overview";
 import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { mockCategories, mockTransactions } from "@/tests/mocks/handlers";
 import { server } from "@/tests/mocks/server";
 import { buildTransaction } from "@/tests/helpers/factories";
 import type { HoldingRead, PortfolioSummaryResponse } from "@/lib/api/client";
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const baseHolding: HoldingRead = {
   instrument_id: 1,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import userEvent from "@testing-library/user-event";
 
@@ -8,6 +8,15 @@ import type { OverviewResponse } from "@/lib/api/client";
 import { MacroWealthDeck } from "../macro-wealth-deck";
 
 describe("MacroWealthDeck (frontend/components/dashboard)", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const mockOverview: OverviewResponse = {
     period: "2026",
     net_worth_paise: 125000000,

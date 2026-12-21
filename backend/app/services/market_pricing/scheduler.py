@@ -12,7 +12,9 @@ wakes the loop.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import threading
+import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
@@ -62,8 +64,23 @@ def next_slot(now_utc: datetime, at: time) -> datetime:
 
 class SyncRunner(Protocol):
     def __call__(
-        self, *, trigger: PriceSyncTriggerStr, stop: threading.Event | None = None
+        self,
+        *,
+        trigger: PriceSyncTriggerStr,
+        stop: threading.Event | None = None,
+        requester_user_id: uuid.UUID | None = None,
     ) -> SyncResult: ...
+
+
+def _accepts_requester(run: Callable[..., SyncResult]) -> bool:
+    try:
+        sig = inspect.signature(run)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == "requester_user_id":
+            return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +109,7 @@ class PriceScheduler:
         self.mode = mode
         self._refresh_at = refresh_at
         self._run_sync = run
+        self._accepts_requester = _accepts_requester(run)
         self._session_factory = session_factory
         self._now = now
         self._boot_delay = boot_delay
@@ -99,7 +117,7 @@ class PriceScheduler:
         self._cooldown = timedelta(seconds=cooldown)
 
         self._lock = threading.Lock()  # guards the fields below
-        self._pending: set[Request] = set()
+        self._pending: dict[Request, set[uuid.UUID]] = {}
         self._running = False
         # Auto mode owes a boot decision until serve() makes it: from construction, so a page
         # that reads the status in the boot delay still polls and sees the run end.
@@ -115,12 +133,14 @@ class PriceScheduler:
 
     # -- called from any thread ---------------------------------------------
 
-    def request(self, trigger: Request) -> None:
+    def request(self, trigger: Request, *, requester_user_id: uuid.UUID | None = None) -> None:
         """Ask for a run. A nudge is ignored in ``manual`` mode. Never blocks."""
         if trigger == "nudge" and self.mode != "auto":
             return
         with self._lock:
-            self._pending.add(trigger)
+            bucket = self._pending.setdefault(trigger, set())
+            if requester_user_id is not None:
+                bucket.add(requester_user_id)
         self._wake_loop()
 
     def try_manual(self) -> float | None:
@@ -176,9 +196,10 @@ class PriceScheduler:
                 await self._boot()
             while not self._stop.is_set():
                 self._wake.clear()  # before the checks, so a request in between is not lost
-                trigger = self._take_trigger()
-                if trigger is not None:
-                    await self._run(trigger)
+                taken = self._take_trigger()
+                if taken is not None:
+                    trigger, requester_user_id = taken
+                    await self._run(trigger, requester_user_id=requester_user_id)
                     continue
                 await self._wait(self._seconds_until_due())
         finally:
@@ -224,24 +245,25 @@ class PriceScheduler:
             )
         return found is not None
 
-    def _take_trigger(self) -> PriceSyncTriggerStr | None:
+    def _take_trigger(self) -> tuple[PriceSyncTriggerStr, uuid.UUID | None] | None:
         """The next run to make, in order: manual, nudge, slot, follow-up."""
         with self._lock:
             for trigger in ("manual", "nudge"):
                 if trigger in self._pending:
-                    self._pending.discard(trigger)
+                    requesters = self._pending.pop(trigger)
+                    requester = next(iter(requesters)) if len(requesters) == 1 else None
                     self._running = True  # no gap in state().running between pending and run
-                    return trigger
+                    return trigger, requester
             if self.mode != "auto":
                 return None
             now = _naive(self._now())
             latest = latest_slot(now, self._refresh_at)
             if self._served_slot is None or latest > self._served_slot:
                 self._served_slot = latest
-                return "slot"
+                return "slot", None
             if self._follow_up_at is not None and now >= self._follow_up_at:
                 self._follow_up_at = None
-                return "follow_up"
+                return "follow_up", None
         return None
 
     def _seconds_until_due(self) -> float | None:
@@ -256,12 +278,25 @@ class PriceScheduler:
             return None
         return max(0.0, (min(due) - now).total_seconds())
 
-    async def _run(self, trigger: PriceSyncTriggerStr) -> None:
+    async def _run(
+        self,
+        trigger: PriceSyncTriggerStr,
+        *,
+        requester_user_id: uuid.UUID | None = None,
+    ) -> None:
         with self._lock:
             self._running = True
             self._boot_pending = False
         try:
-            result = await asyncio.to_thread(self._run_sync, trigger=trigger, stop=self._stop)
+            if self._accepts_requester:
+                result = await asyncio.to_thread(
+                    self._run_sync,
+                    trigger=trigger,
+                    stop=self._stop,
+                    requester_user_id=requester_user_id,
+                )
+            else:
+                result = await asyncio.to_thread(self._run_sync, trigger=trigger, stop=self._stop)
         except Exception:
             logger.exception("price_scheduler_run_failed", trigger=trigger)
             return

@@ -9,18 +9,43 @@ from __future__ import annotations
 import asyncio
 import threading
 import time as wall
+import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Literal
 
+import httpx
 import pytest
 import structlog
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import PriceSyncRun
+from app.core.secret_box import encrypt_secret
+from app.models import (
+    Instrument,
+    InvestmentAccount,
+    InvestmentTransaction,
+    PriceSyncRun,
+    User,
+    UserPriceProvider,
+)
 from app.models.market_pricing import PriceSyncOutcomeStr, PriceSyncTriggerStr
+from app.services.market_pricing import (
+    AmfiBulkClient,
+    HostGate,
+    PricePoint,
+    RateLimited,
+    default_host_policies,
+)
 from app.services.market_pricing.scheduler import PriceScheduler, latest_slot, next_slot
-from app.services.market_pricing.sync import SyncResult
+from app.services.market_pricing.store import ensure_instrument, upsert_prices
+from app.services.market_pricing.sync import (
+    PriceSources,
+    SyncResult,
+    clear_rate_limit_stops,
+    sync_prices,
+)
+from tests.price_fakes import FakeProvider, SimClock
 
 AT = time(10, 30)  # IST, which is 05:00 UTC
 NOW = datetime(2026, 6, 24, 6, 0, tzinfo=UTC)
@@ -487,3 +512,245 @@ async def test_the_manual_cooldown_is_unchanged_by_the_pending_state(
     assert scheduler.state().running is True
     assert scheduler.try_manual() == pytest.approx(600)  # still refused with the cooldown left
     assert scheduler.state().refresh_available_at is not None
+
+
+class RequesterRecordingRun:
+    def __init__(self) -> None:
+        self.calls: list[tuple[PriceSyncTriggerStr, uuid.UUID | None]] = []
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+    def __call__(
+        self,
+        *,
+        trigger: PriceSyncTriggerStr,
+        stop: threading.Event | None = None,
+        requester_user_id: uuid.UUID | None = None,
+    ) -> SyncResult:
+        self.calls.append((trigger, requester_user_id))
+        self.entered.set()
+        self.release.wait(5)
+        return SyncResult(run_id=1, outcome="ok")
+
+
+async def test_requester_user_id_propagates_and_coalesces_without_loss(
+    factory: sessionmaker[Session],
+) -> None:
+    add_run(factory, SLOT_TODAY + timedelta(minutes=30), "ok")
+    user_a = uuid.uuid4()
+    user_b = uuid.uuid4()
+    run = RequesterRecordingRun()
+    run.release.clear()
+    scheduler = PriceScheduler(
+        mode="auto",
+        refresh_at=AT,
+        run=run,
+        session_factory=factory,
+        now=lambda: NOW,
+        boot_delay=0.01,
+    )
+    task = asyncio.create_task(scheduler.serve())
+    await settle()
+
+    # Start a manual run for user_a; while it is held, test nudge coalescing:
+    # 1) nudge(user_a) + nudge(None) -> preserves user_a!
+    scheduler.request("manual", requester_user_id=user_a)
+    await eventually(run.entered.is_set)
+    scheduler.request("nudge", requester_user_id=user_a)
+    scheduler.request("nudge", requester_user_id=None)
+    run.release.set()
+
+    await eventually(lambda: len(run.calls) == 2)
+    assert run.calls == [("manual", user_a), ("nudge", user_a)]
+
+    # 2) nudge(None) + nudge(user_b) -> preserves user_b!
+    run.calls.clear()
+    run.entered.clear()
+    run.release.clear()
+    scheduler.request("manual", requester_user_id=user_a)
+    await eventually(run.entered.is_set)
+    scheduler.request("nudge", requester_user_id=None)
+    scheduler.request("nudge", requester_user_id=user_b)
+    run.release.set()
+
+    await eventually(lambda: len(run.calls) == 2)
+    assert run.calls == [("manual", user_a), ("nudge", user_b)]
+
+    # 3) nudge(user_a) + nudge(user_b) -> collapses multi-user nudge to None!
+    # Also manual(user_a) and nudge(user_b) keep separate per-trigger requesters.
+    run.calls.clear()
+    run.entered.clear()
+    run.release.clear()
+    scheduler.request("manual", requester_user_id=user_a)
+    await eventually(run.entered.is_set)
+    scheduler.request("nudge", requester_user_id=user_a)
+    scheduler.request("nudge", requester_user_id=user_b)
+    run.release.set()
+
+    await eventually(lambda: len(run.calls) == 2)
+    assert run.calls == [("manual", user_a), ("nudge", None)]
+
+    scheduler.stop()
+    await asyncio.wait_for(task, 5)
+
+
+async def test_fallback_recovered_boot_run_satisfies_caught_up(
+    factory: sessionmaker[Session],
+) -> None:
+    clear_rate_limit_stops()
+    try:
+        clock = SimClock(NOW.replace(tzinfo=None))
+        with factory() as session:
+            user = User(id=uuid.uuid4())
+            session.add(user)
+            session.flush()
+            acc = InvestmentAccount(
+                user_id=user.id,
+                name="Portfolio",
+                account_type="manual",
+                provider="manual",
+                external_account_ref="default",
+                currency="INR",
+                is_active=True,
+            )
+            inst = Instrument(
+                user_id=user.id,
+                symbol="NVDA",
+                name="NVDA",
+                asset_class="us_equity",
+                currency="USD",
+                exchange="NASDAQ",
+            )
+            session.add_all([acc, inst])
+            session.flush()
+            session.add(
+                InvestmentTransaction(
+                    user_id=user.id,
+                    account_id=acc.id,
+                    instrument_id=inst.id,
+                    date=date(2026, 6, 1),
+                    transaction_type="buy",
+                    units=Decimal("10"),
+                    amount_native_paise=0,
+                    fees_native_paise=0,
+                    fx_rate_to_inr=Decimal("83"),
+                )
+            )
+            session.add_all(
+                [
+                    UserPriceProvider(
+                        user_id=user.id,
+                        provider="yahoo",
+                        priority=0,
+                        enabled=True,
+                        api_key_encrypted=None,
+                    ),
+                    UserPriceProvider(
+                        user_id=user.id,
+                        provider="twelvedata",
+                        priority=1,
+                        enabled=True,
+                        api_key_encrypted=encrypt_secret("td-sched-key-1234"),
+                    ),
+                ]
+            )
+            tue = date(2026, 6, 23)
+            idx = ensure_instrument(session, "INDEX:NSEI")
+            upsert_prices(session, idx.id, [PricePoint(tue, 24000_0000)])
+            session.commit()
+
+        def _fx(request: httpx.Request) -> httpx.Response:
+            day = date.fromisoformat(request.url.params["from"])
+            stop_day = date.fromisoformat(request.url.params["to"])
+            items = []
+            while day <= stop_day:
+                if day.weekday() < 5:
+                    items.append(
+                        {"date": day.isoformat(), "base": "USD", "quote": "INR", "rate": 83.5}
+                    )
+                day += timedelta(days=1)
+            return httpx.Response(200, json=items)
+
+        yahoo = FakeProvider("yahoo")
+        yahoo.failures["NVDA"] = [RateLimited("429")]
+        td = FakeProvider("twelvedata")
+        td.series["NASDAQ:NVDA"] = [PricePoint(date(2026, 6, 23), 140_0000)]
+        sources = PriceSources(
+            yahoo=yahoo,
+            mfapi=FakeProvider("mfapi"),
+            amfi=AmfiBulkClient(
+                httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503))),
+                ("https://amfi.test/NAVAll.txt",),
+                monotonic=clock.monotonic,
+            ),
+            fx_client=httpx.Client(transport=httpx.MockTransport(_fx)),
+            fx_base_url="https://fx.test/v2",
+            gate=HostGate(
+                default_host_policies(),
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                rng=lambda: 0.0,
+            ),
+            twelvedata=td,
+        )
+
+        calls: list[PriceSyncTriggerStr] = []
+
+        def run_sync(
+            *,
+            trigger: PriceSyncTriggerStr,
+            stop: threading.Event | None = None,
+            requester_user_id: uuid.UUID | None = None,
+        ) -> SyncResult:
+            calls.append(trigger)
+            return sync_prices(
+                trigger=trigger,
+                session_factory=factory,
+                sources=sources,
+                stop=stop,
+                now=clock,
+                requester_user_id=requester_user_id,
+            )
+
+        scheduler = PriceScheduler(
+            mode="auto",
+            refresh_at=AT,
+            run=run_sync,
+            session_factory=factory,
+            now=lambda: NOW,
+            boot_delay=0.01,
+        )
+        task = asyncio.create_task(scheduler.serve())
+        await eventually(lambda: calls == ["boot"])
+        await eventually(lambda: not scheduler.state().running)
+        scheduler.stop()
+        await asyncio.wait_for(task, 5)
+
+        # A second boot scheduler sees outcome == "ok" and skips catch-up!
+        calls2: list[PriceSyncTriggerStr] = []
+
+        def run_sync2(
+            *,
+            trigger: PriceSyncTriggerStr,
+            stop: threading.Event | None = None,
+            requester_user_id: uuid.UUID | None = None,
+        ) -> SyncResult:
+            calls2.append(trigger)
+            return SyncResult(run_id=2, outcome="ok")
+
+        scheduler2 = PriceScheduler(
+            mode="auto",
+            refresh_at=AT,
+            run=run_sync2,
+            session_factory=factory,
+            now=lambda: NOW,
+            boot_delay=0.01,
+        )
+        task2 = asyncio.create_task(scheduler2.serve())
+        await settle()
+        scheduler2.stop()
+        await asyncio.wait_for(task2, 5)
+        assert calls2 == []
+    finally:
+        clear_rate_limit_stops()

@@ -1,11 +1,13 @@
 # ADR-0003: Cookie-JWT auth with rotating refresh; every owned row is scoped to one user
 
 **Status**: Accepted
-**Date**: 2026-07-18 (decided) · **Revised**: 2026-11-15
+**Date**: 2026-07-18 (decided) · **Revised**: 2026-12-21
 **Scope**: PRD §Users & access, §Non-goals, §Data model · `app/api/deps.py` (`get_current_user_id`),
 `app/api/v1/auth.py`, `app/services/auth_service.py`, `app/services/guest_service.py`, `app/services/user_teardown.py`,
-`app/core/security.py`, `app/core/config.py` (`Settings`), `app/core/rate_limit.py`,
-`app/core/log_config.py`, `app/middleware.py` (`OriginCSRFMiddleware`), `app/models/session.py`
+`app/core/security.py`, `app/core/secret_box.py`, `app/core/config.py` (`Settings`), `app/core/rate_limit.py`,
+`app/core/log_config.py`, `app/middleware.py` (`OriginCSRFMiddleware`), `app/models/session.py`,
+`app/models/price_provider.py`, `app/services/market_pricing/provider_config.py`,
+`app/services/market_pricing/stops.py`
 **Supersedes / Related**: ADR-0001 (portability rules out RLS), ADR-0002 (composite same-user FK)
 
 ## Decision
@@ -108,10 +110,26 @@ the boundary and unstorable in the DB. `benchmarks`, `fx_rates`, `market_instrum
     rightmost `X-Forwarded-For` entry (one trusted hop); enable it only when the API is reachable solely
     through that proxy. — *Enforced by*: service ·
     *Locked by*: `tests/test_rate_limit.py::test_trust_proxy_takes_rightmost_entry_on_multi_hop`
-17. **Logs never carry PAN, card numbers, account numbers or 12-digit Aadhaar numbers**; masking runs at
-    the logger. A card is stored as its last 4 digits only, never alongside its first 6. —
-    *Enforced by*: logger processor ·
-    *Locked by*: `tests/api/test_http_logging.py::test_pii_processor_scrubs_aadhaar_in_exception_string`
+17. **Logs never carry PAN, card numbers, account numbers, 12-digit Aadhaar numbers, or API secrets**;
+    masking runs at the logger, and FastAPI 422 validation errors scrub secret inputs. A card is
+    stored as its last 4 digits only, never alongside its first 6. — *Enforced by*: logger
+    processor + validation error handler ·
+    *Locked by*: `tests/api/test_http_logging.py::test_pii_processor_scrubs_aadhaar_in_exception_string`,
+    `tests/api/test_http_logging.py::test_price_providers_routes_never_log_secrets`,
+    `tests/api/test_prices.py::test_providers_put_422_validation_never_echoes_secret`
+18. **Per-user equity price provider configs and API keys (`user_price_providers`) are owned
+    and encrypted at rest**: every row carries `user_id` (unique `(user_id, provider)`), is
+    isolated per user on `GET/PUT /prices/providers`, and is deleted by `teardown_user`. Demo
+    and guest accounts are read-only (`can_manage_credentials` false, `PUT` returns 403) and
+    their DB rows are ignored by sync. Personal API keys are Fernet-encrypted via `secret_box`
+    using `PRICE_CREDENTIALS_KEY` (or HKDF-SHA256 derived from `JWT_SECRET` when unset); key
+    rotation or malformed ciphertext sets `needs_reentry=true` instead of crashing. —
+    *Enforced by*: service + `secret_box` + `user_teardown` · *Locked by*:
+    `tests/api/test_auth_isolation.py::test_price_providers_are_isolated_per_user`,
+    `tests/models/test_owned_tables.py::test_every_owned_table_is_torn_down`,
+    `tests/core/test_secret_box.py::test_round_trip_with_explicit_price_credentials_key`,
+    `::test_decrypt_returns_needs_reentry_on_key_rotation`,
+    `tests/api/test_prices.py::test_providers_guest_and_demo_are_read_only_403`
 
 ## Out of bounds
 
@@ -168,3 +186,6 @@ Composite FKs make isolation a DB fact rather than a code-review hope.
   valid session); teardown lives in services/user_teardown.py, shared with guest expiry.
 - 2026-11-16 — Rule 13b: the client renders from the server-computed
   `UserRead.can_manage_credentials`, never from the email or a guest flag.
+- 2026-12-21 — Added rule 18 and updated rule 17 for `user_price_providers` (owned table +
+  teardown), `secret_box` Fernet encryption, demo/guest read-only guard, and secret-safe 422/log
+  masking.

@@ -8,6 +8,15 @@ import { NetWorthCard, NetWorthTooltipContent } from "../net-worth-card";
 import { buildWaterfallChartData, CashflowWaterfallCard } from "../cashflow-waterfall-card";
 
 describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(280);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const mockSummary = {
     as_of: "2026-06-01",
     net_worth_paise: 125000000, // ₹12,50,000
@@ -337,15 +346,6 @@ describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)",
   });
 
   describe("ReferenceLine milestone label privacy masking", () => {
-    beforeEach(() => {
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(280);
-    });
-
-    afterEach(() => {
-      vi.restoreAllMocks();
-    });
-
     it("renders milestone guide labels (e.g. ₹10L) when balance is visible", async () => {
       server.use(
         http.get("*/api/v1/net-worth/summary", () => HttpResponse.json(mockSummary)),

@@ -90,3 +90,14 @@ export function invalidatePrices(qc: QueryClient): void {
   qc.invalidateQueries({ queryKey: ["rebalancing"] });
   qc.invalidateQueries({ queryKey: ["instruments"] });
 }
+
+/**
+ * Invalidate price provider settings, scheduler status, and price-valued caches
+ * after saving equity price provider preferences or credentials (the backend clears
+ * scoped provider stops and resets failing equity instrument attempts on change).
+ */
+export function invalidatePriceProviders(qc: QueryClient): void {
+  qc.invalidateQueries({ queryKey: ["prices", "providers"] });
+  qc.invalidateQueries({ queryKey: ["prices", "status"] });
+  invalidatePrices(qc);
+}

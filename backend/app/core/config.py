@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, model_validator
+from cryptography.fernet import Fernet
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -37,6 +38,7 @@ API_V1_PREFIX = "/api/v1"
 # Loud dev placeholder for jwt_secret; rejected at settings-validation time when
 # cookie_secure is on (a hosted https deploy must set a real JWT_SECRET).
 _DEV_JWT_SECRET = "dev-insecure-secret-change-me-before-any-deploy"
+_ALLOWED_EQUITY_PROVIDERS = frozenset({"yahoo", "twelvedata"})
 
 
 class Settings(BaseSettings):
@@ -400,6 +402,43 @@ class Settings(BaseSettings):
         validation_alias="PRICE_REFRESH_AT",
         description="Daily price sync slot, as an IST wall-clock time (HH:MM).",
     )
+    price_credentials_key: str | None = Field(
+        default=None,
+        validation_alias="PRICE_CREDENTIALS_KEY",
+        description=(
+            "Fernet key (32 url-safe base64-encoded bytes) for encrypting per-user price "
+            "provider API keys at rest. When unset, secret_box derives a key from "
+            "JWT_SECRET via HKDF-SHA256."
+        ),
+    )
+    twelve_data_base_url: str = Field(
+        default="https://api.twelvedata.com",
+        validation_alias="TWELVE_DATA_BASE_URL",
+        description="Base URL for the Twelve Data market price API.",
+    )
+    twelve_data_api_key: str | None = Field(
+        default=None,
+        validation_alias="TWELVE_DATA_API_KEY",
+        description=(
+            "Optional instance-level Twelve Data API key fallback; per-user keys are "
+            "stored encrypted in user_price_providers."
+        ),
+    )
+    price_equity_providers: str = Field(
+        default="yahoo,twelvedata",
+        validation_alias="PRICE_EQUITY_PROVIDERS",
+        description=(
+            "Comma-separated ordered list of equity price providers "
+            "(non-empty subset of: yahoo, twelvedata)."
+        ),
+    )
+
+    @field_validator("price_credentials_key", "twelve_data_api_key", mode="before")
+    @classmethod
+    def _blank_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def effective_price_refresh_mode(self) -> Literal["auto", "manual", "off"]:
@@ -412,6 +451,16 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         """Parsed, de-blanked list form of ``cors_allowed_origins``."""
         return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
+
+    @property
+    def equity_providers(self) -> list[str]:
+        """Parsed, lowercased, deduplicated provider order from ``price_equity_providers``."""
+        seen: dict[str, None] = {}
+        for raw in self.price_equity_providers.split(","):
+            item = raw.strip().lower()
+            if item:
+                seen.setdefault(item, None)
+        return list(seen)
 
     @property
     def demo_login_permitted(self) -> bool:
@@ -458,6 +507,29 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CORS_ALLOWED_ORIGINS cannot be '*' — credentialed CORS forbids a "
                 "wildcard; list explicit origins."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_price_settings(self) -> Settings:
+        """Validate Fernet key format and equity provider list eagerly at boot."""
+        if self.price_credentials_key is not None:
+            try:
+                Fernet(self.price_credentials_key.encode("ascii"))
+            except (ValueError, TypeError) as exc:
+                raise ValueError(
+                    "PRICE_CREDENTIALS_KEY must be a valid URL-safe base64-encoded 32-byte "
+                    "Fernet key."
+                ) from exc
+
+        providers = self.equity_providers
+        if not providers:
+            raise ValueError("PRICE_EQUITY_PROVIDERS must list at least one provider.")
+        invalid = [p for p in providers if p not in _ALLOWED_EQUITY_PROVIDERS]
+        if invalid:
+            raise ValueError(
+                f"PRICE_EQUITY_PROVIDERS contains unsupported provider(s): {', '.join(invalid)}. "
+                "Allowed: yahoo, twelvedata."
             )
         return self
 

@@ -145,13 +145,19 @@ def record_splits(
     return added
 
 
-def apply_fetch_result(session: Session, instrument: MarketInstrument, result: FetchResult) -> int:
+def apply_fetch_result(
+    session: Session,
+    instrument: MarketInstrument,
+    result: FetchResult,
+    *,
+    source: str | None = None,
+) -> int:
     """Persist a successful fetch and clear the key's error state. Returns rows written.
 
     Any success revives a key that was marked dead.
     """
     written = upsert_prices(session, instrument.id, result.points)
-    record_splits(session, instrument.id, result.splits, instrument.source)
+    record_splits(session, instrument.id, result.splits, source or instrument.source)
     if result.currency and result.currency != instrument.currency:
         instrument.currency = result.currency  # trust the exchange over our guess
     instrument.not_found_count = 0

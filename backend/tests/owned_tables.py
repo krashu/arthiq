@@ -19,6 +19,7 @@ from app.models import (
     PeerContact,
     PeerEntry,
     Transaction,
+    UserPriceProvider,
 )
 
 # ADR-0003, ADR-0021 & ADR-0022: the only tables without an owner.
@@ -106,4 +107,15 @@ def seed_rows_demo_seed_lacks(session: Session, user_id: UUID) -> None:
             rebalance_threshold_bps=500,
         )
         session.add(target)
+        session.flush()
+    if rows_owned_by(session, UserPriceProvider.__table__, user_id) == 0:
+        session.add(
+            UserPriceProvider(
+                user_id=user_id,
+                provider="yahoo",
+                priority=1,
+                enabled=True,
+                api_key_encrypted=None,
+            )
+        )
         session.flush()

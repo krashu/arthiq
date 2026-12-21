@@ -10,7 +10,7 @@ from datetime import date as date_t
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from app.models.instrument import PricingModeStr
 from app.models.market_pricing import (
@@ -18,6 +18,7 @@ from app.models.market_pricing import (
     PriceSyncOutcomeStr,
     PriceSyncTriggerStr,
 )
+from app.models.price_provider import PriceProviderStr
 
 
 class PriceSyncRunRead(BaseModel):
@@ -65,3 +66,41 @@ class PriceRefreshAccepted(BaseModel):
     """Response of ``POST /prices/refresh`` (202)."""
 
     accepted: Literal[True] = True
+
+
+class PriceProviderConfigRead(BaseModel):
+    """One equity price provider entry returned by ``GET/PUT /prices/providers``."""
+
+    provider: PriceProviderStr
+    priority: int
+    enabled: bool
+    has_api_key: bool
+    api_key_hint: str | None
+    has_system_key: bool
+    needs_reentry: bool
+
+
+class PriceProvidersRead(BaseModel):
+    """Response of ``GET/PUT /prices/providers``."""
+
+    can_manage: bool
+    providers: list[PriceProviderConfigRead]
+
+
+class PriceProviderUpdateItem(BaseModel):
+    """Single provider update item inside ``PUT /prices/providers``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: PriceProviderStr
+    enabled: bool = True
+    api_key: SecretStr | None = None
+    clear_api_key: bool = False
+
+
+class PriceProvidersUpdate(BaseModel):
+    """Request body for ``PUT /prices/providers``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[PriceProviderUpdateItem]

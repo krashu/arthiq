@@ -238,7 +238,7 @@ def update_instrument(
         isin_fills or (mode_changed and instrument.pricing_mode == "market")
     ):
         # The instrument just joined the tracked keys: fetch its history now, not at the slot.
-        scheduler.request("nudge")
+        scheduler.request("nudge", requester_user_id=user_id)
     return instrument
 
 

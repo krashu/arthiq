@@ -3,22 +3,32 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Account, Base
 from tests.string_length_guard import install_string_length_guard
 
 
-def test_string_length_guard_passes_valid_strings() -> None:
+@pytest.fixture
+def guarded_sessions() -> Iterator[sessionmaker[Session]]:
     engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    install_string_length_guard(factory)
+    try:
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(bind=engine)
+        install_string_length_guard(factory)
+        yield factory
+    finally:
+        engine.dispose()
 
-    with factory() as session:
+
+def test_string_length_guard_passes_valid_strings(
+    guarded_sessions: sessionmaker[Session],
+) -> None:
+    with guarded_sessions() as session:
         acc = Account(
             user_id=uuid.uuid4(),
             name="Valid Name",
@@ -30,13 +40,10 @@ def test_string_length_guard_passes_valid_strings() -> None:
         assert acc.id is not None
 
 
-def test_string_length_guard_refuses_overflow() -> None:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    install_string_length_guard(factory)
-
-    with factory() as session:
+def test_string_length_guard_refuses_overflow(
+    guarded_sessions: sessionmaker[Session],
+) -> None:
+    with guarded_sessions() as session:
         acc = Account(
             user_id=uuid.uuid4(),
             name="x" * 129,  # Account.name is String(128)
@@ -48,13 +55,10 @@ def test_string_length_guard_refuses_overflow() -> None:
             session.flush()
 
 
-def test_string_length_guard_refuses_overflow_on_update() -> None:
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine)
-    install_string_length_guard(factory)
-
-    with factory() as session:
+def test_string_length_guard_refuses_overflow_on_update(
+    guarded_sessions: sessionmaker[Session],
+) -> None:
+    with guarded_sessions() as session:
         acc = Account(
             user_id=uuid.uuid4(),
             name="Valid Name",

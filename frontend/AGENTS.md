@@ -34,7 +34,7 @@ Conventions for `frontend/`. Universal invariants and root boundaries apply.
 
 ### API Client & Hand-Mirrored Types
 
-- **Type Drift Blind Spot:** Backend Pydantic schemas are hand-mirrored as TypeScript types in `lib/api/client.ts`. While `tsc` flags dropped backend fields, it cannot detect newly added backend fields absent in TS definitions. Diff response schemas manually.
+- **Type Drift Gate:** Backend Pydantic schemas are hand-mirrored as TypeScript types in `lib/api/client.ts` (plus sibling files under `lib/api/` and `lib/types/`). `tsc` alone cannot detect newly added backend fields or unused union values, so `backend/tests/test_openapi_ts_drift.py` compares FastAPI `app.openapi()` against the TS types for field presence and union parity. Still verify field semantics against backend schemas.
 - **Request Wrapper:** All HTTP calls must use `request()` in `lib/api/client.ts`. Tokens reside in httpOnly cookies; `request()` handles credentials and automatic 401 refresh + replay.
 
 ### Privacy & Balance Masking

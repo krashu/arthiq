@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortfolioPerformanceChart } from "./portfolio-performance-chart";
 import { renderWithProviders, screen } from "@/tests/helpers/test-utils";
 import type {
@@ -56,6 +56,15 @@ const mockPeriods: PeriodPerformance[] = [
 ];
 
 describe("PortfolioPerformanceChart", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("renders performance chart header, 2dp TWR badge, mode toggle, and 2-item bottom legend", () => {
     renderWithProviders(
       <PortfolioPerformanceChart

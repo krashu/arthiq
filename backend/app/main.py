@@ -18,11 +18,14 @@ the V1_USER_ID guard hits the seeded test DB, not production.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -227,6 +230,66 @@ async def _cors_aware_500_handler(request: Request, exc: Exception) -> JSONRespo
     return response
 
 
+_SECRET_VALIDATION_FIELDS = frozenset(
+    {
+        "api_key",
+        "api_key_encrypted",
+        "twelve_data_api_key",
+        "price_credentials_key",
+        "password",
+        "current_password",
+        "new_password",
+    }
+)
+_SECRET_CONTAINER_PATHS = (f"{API_V1_PREFIX}/prices/providers", f"{API_V1_PREFIX}/auth/")
+
+
+def _scrub_validation_input(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            k: (
+                "***"
+                if isinstance(k, str) and k.lower() in _SECRET_VALIDATION_FIELDS
+                else _scrub_validation_input(v)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_validation_input(item) for item in value]
+    return value
+
+
+def _sanitize_validation_errors(
+    errors: Sequence[Any], *, strip_container_scalars: bool
+) -> list[Any]:
+    cleaned: list[Any] = []
+    for raw in errors:
+        if not isinstance(raw, Mapping):
+            cleaned.append(raw)
+            continue
+        err = dict(raw)
+        loc = err.get("loc", ())
+        loc_parts = [str(part).lower() for part in loc] if isinstance(loc, (list, tuple)) else []
+        if "input" in err:
+            if any(part in _SECRET_VALIDATION_FIELDS for part in loc_parts) or (
+                strip_container_scalars and isinstance(err["input"], str) and len(loc_parts) <= 3
+            ):
+                err["input"] = "***"
+            else:
+                err["input"] = _scrub_validation_input(err["input"])
+        cleaned.append(err)
+    return cleaned
+
+
+async def _secret_safe_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """Emit FastAPI's 422 payload while scrubbing secret fields from Pydantic ``input`` echoes."""
+    strip_scalars = any(request.url.path.startswith(prefix) for prefix in _SECRET_CONTAINER_PATHS)
+    detail = _sanitize_validation_errors(exc.errors(), strip_container_scalars=strip_scalars)
+    return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
+
+
 app = FastAPI(title="fin-tracker", version="0.1.0", lifespan=lifespan)
 # Middleware add-order is LIFO — the last add is outermost. Desired stack
 # (outer→inner): security-headers → CORS → logging → CSRF → app, so CORS handles
@@ -243,6 +306,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_exception_handler(RequestValidationError, _secret_safe_validation_handler)  # ty: ignore[invalid-argument-type]
 app.add_exception_handler(Exception, _cors_aware_500_handler)
 app.include_router(api_router, prefix=API_V1_PREFIX)
 

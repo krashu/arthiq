@@ -269,9 +269,20 @@ key has no market price.
 _Avoid_: ticker, symbol (that is the instrument's own label), instrument id
 
 **Market price**:
-The closing price of one price key for one closed trading session, taken from a public feed and
-shared by every user.
+The closing price of one price key for one closed trading session, taken from an upstream price feed
+(`amfi`, `mfapi`, `yahoo`, or `twelvedata`) and shared by every user.
 _Avoid_: NAV snapshot, quote, live price, current NAV
+
+**Price provider**:
+An upstream feed for equity closing prices (`yahoo` or `twelvedata`), ordered and toggled per user
+in `user_price_providers` (falling back to `PRICE_EQUITY_PROVIDERS`); personal API keys are stored
+Fernet-encrypted via `secret_box`.
+_Avoid_: data vendor, feed source (for the user-configured equity provider)
+
+**Credential scope**:
+Whether a provider's rate-limit or auth stop applies instance-wide (`env`) or to one user's personal
+credential (`user:<user_id>`), isolating one user's quota exhaustion or bad key from all others.
+_Avoid_: tenant stop, global pause (for per-user credential failures)
 
 **Pricing mode**:
 Where an instrument takes its price from: `market` (the market price of its price key) or `manual`

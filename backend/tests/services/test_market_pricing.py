@@ -9,21 +9,27 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Base
+from app.models import Base, MarketCorporateAction
 from app.services.market_pricing import (
     FetchResult,
+    FilledPoint,
     HostGate,
     HostPolicy,
     PricePoint,
     SplitEvent,
     UnsupportedPriceKey,
     apply_fetch_result,
+    default_host_policies,
+    downsample,
     ensure_instrument,
+    filled_series,
     from_micros,
+    last_per_period,
     latest_dates,
     mark_error,
     mark_not_found,
     price_on,
+    prices_as_of,
     record_point,
     resolve_price_key,
     split_adjust,
@@ -32,6 +38,7 @@ from app.services.market_pricing import (
     to_micros,
     upsert_prices,
 )
+from app.services.market_pricing.query import forward_fill
 from tests.price_fakes import SimClock
 
 
@@ -291,3 +298,132 @@ def test_host_gate_paces_one_host_and_leaves_others_alone():
     assert gate.wait_turn("mfapi") == 0.0  # another host does not wait on yahoo
     assert clock.slept == [pytest.approx(2.0)]
     assert gate.seconds_until_slot("mfapi") == pytest.approx(5.0)  # but has its own gap
+
+
+def test_default_host_policies_includes_twelvedata() -> None:
+    policies = default_host_policies()
+    assert policies["twelvedata"] == HostPolicy(min_interval_s=8.0, jitter_s=0.5)
+
+
+def test_apply_fetch_result_records_actual_source_on_splits(session: Session) -> None:
+    inst = ensure_instrument(session, "NASDAQ:AAPL")
+    assert inst.source == "yahoo"
+    res = FetchResult(
+        points=[PricePoint(date(2026, 1, 20), 1000_0000)],
+        splits=[SplitEvent(date(2026, 1, 15), Fraction(4), Fraction(1))],
+    )
+    apply_fetch_result(session, inst, res, source="twelvedata")
+    stored = session.query(MarketCorporateAction).filter_by(instrument_id=inst.id).one()
+    assert stored.source == "twelvedata"
+
+    res2 = FetchResult(
+        points=[PricePoint(date(2026, 2, 20), 1010_0000)],
+        splits=[SplitEvent(date(2026, 2, 15), Fraction(2), Fraction(1))],
+    )
+    apply_fetch_result(session, inst, res2)
+    stored2 = (
+        session.query(MarketCorporateAction)
+        .filter_by(instrument_id=inst.id, action_date=date(2026, 2, 15))
+        .one()
+    )
+    assert stored2.source == "yahoo"
+
+
+def test_price_on_max_stale_days_and_prices_as_of(session: Session) -> None:
+    a = ensure_instrument(session, "NSE:STALEA")
+    b = ensure_instrument(session, "NSE:STALEB")
+    future = ensure_instrument(session, "NSE:FUTURE")
+    upsert_prices(
+        session,
+        a.id,
+        [PricePoint(date(2026, 11, 2), 100_0000), PricePoint(date(2026, 11, 5), 110_0000)],
+    )
+    upsert_prices(session, b.id, [PricePoint(date(2026, 11, 3), 200_0000)])
+    upsert_prices(session, future.id, [PricePoint(date(2026, 11, 10), 300_0000)])
+
+    fresh = price_on(session, a.id, date(2026, 11, 4), max_stale_days=2)
+    assert fresh == PricePoint(date(2026, 11, 2), 100_0000)
+    assert price_on(session, a.id, date(2026, 11, 5), max_stale_days=2) == PricePoint(
+        date(2026, 11, 5), 110_0000
+    )
+    assert price_on(session, a.id, date(2026, 11, 8), max_stale_days=2) is None
+
+    portfolio = prices_as_of(session, [a.id, b.id, future.id, 999999], date(2026, 11, 4))
+    assert portfolio == {
+        a.id: PricePoint(date(2026, 11, 2), 100_0000),
+        b.id: PricePoint(date(2026, 11, 3), 200_0000),
+    }
+    assert prices_as_of(session, [], date(2026, 11, 4)) == {}
+
+
+def test_forward_fill_filled_series_and_split_adjust_variants(session: Session) -> None:
+    # Leading days before the first observation are omitted when seed is None.
+    filled = forward_fill(
+        [PricePoint(date(2026, 1, 3), 200_0000)],
+        start=date(2026, 1, 1),
+        end=date(2026, 1, 4),
+    )
+    assert filled == [
+        FilledPoint(date(2026, 1, 3), 200_0000, date(2026, 1, 3)),
+        FilledPoint(date(2026, 1, 4), 200_0000, date(2026, 1, 3)),
+    ]
+
+    # When observed starts exactly on start, filled_series skips the prior seed seek.
+    inst = ensure_instrument(session, "NSE:FILL")
+    upsert_prices(
+        session,
+        inst.id,
+        [PricePoint(date(2026, 1, 2), 100_0000), PricePoint(date(2026, 1, 4), 120_0000)],
+    )
+    assert filled_series(session, inst.id, date(2026, 1, 2), date(2026, 1, 4)) == [
+        FilledPoint(date(2026, 1, 2), 100_0000, date(2026, 1, 2)),
+        FilledPoint(date(2026, 1, 3), 100_0000, date(2026, 1, 2)),
+        FilledPoint(date(2026, 1, 4), 120_0000, date(2026, 1, 4)),
+    ]
+
+    # split_adjust with empty splits returns an equal list, and FilledPoint adjusts by observed_on.
+    raw_filled = [
+        FilledPoint(date(2026, 1, 10), 2000_0000, date(2026, 1, 10)),
+        FilledPoint(date(2026, 1, 16), 2000_0000, date(2026, 1, 10)),
+        FilledPoint(date(2026, 1, 20), 1000_0000, date(2026, 1, 20)),
+    ]
+    assert split_adjust(raw_filled, [], as_of=date(2026, 1, 20)) == raw_filled
+    splits = [SplitEvent(date(2026, 1, 15), Fraction(2), Fraction(1))]
+    assert split_adjust(raw_filled, splits, as_of=date(2026, 1, 20)) == [
+        FilledPoint(date(2026, 1, 10), 1000_0000, date(2026, 1, 10)),
+        FilledPoint(date(2026, 1, 16), 1000_0000, date(2026, 1, 10)),
+        FilledPoint(date(2026, 1, 20), 1000_0000, date(2026, 1, 20)),
+    ]
+
+
+def test_downsample_and_last_per_period() -> None:
+    pts = [PricePoint(date(2026, 1, d), d * 10_000) for d in range(1, 11)]
+
+    assert downsample(pts, 10) == pts
+    assert downsample(pts, 1) == pts
+    thinned = downsample(pts, 4)
+    assert len(thinned) == 4
+    assert thinned[0] == pts[0]
+    assert thinned[-1] == pts[-1]
+
+    cross_year = [
+        PricePoint(date(2025, 12, 29), 10_000),  # 2026 ISO W01
+        PricePoint(date(2025, 12, 31), 20_000),  # 2026 ISO W01
+        PricePoint(date(2026, 1, 2), 30_000),  # 2026 ISO W01
+        PricePoint(date(2026, 1, 5), 40_000),  # 2026 ISO W02
+        PricePoint(date(2026, 1, 7), 50_000),  # 2026 ISO W02
+        PricePoint(date(2026, 2, 3), 60_000),  # 2026 ISO W06
+    ]
+    assert last_per_period(cross_year, "W") == [
+        PricePoint(date(2026, 1, 2), 30_000),
+        PricePoint(date(2026, 1, 7), 50_000),
+        PricePoint(date(2026, 2, 3), 60_000),
+    ]
+    assert last_per_period(cross_year, "M") == [
+        PricePoint(date(2025, 12, 31), 20_000),
+        PricePoint(date(2026, 1, 7), 50_000),
+        PricePoint(date(2026, 2, 3), 60_000),
+    ]
+    assert last_per_period([], "M") == []
+    with pytest.raises(ValueError, match="period must be 'W' or 'M'"):
+        last_per_period(cross_year, "D")

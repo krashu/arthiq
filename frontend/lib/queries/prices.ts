@@ -1,12 +1,27 @@
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 
-import { getPriceStatus, type PriceStatus } from "@/lib/api/client";
-import { invalidatePrices } from "@/lib/queries/invalidate";
+import {
+  getPriceProviders,
+  getPriceStatus,
+  updatePriceProviders,
+  type PriceProvidersUpdate,
+  type PriceStatus,
+} from "@/lib/api/client";
+import {
+  invalidatePriceProviders,
+  invalidatePrices,
+} from "@/lib/queries/invalidate";
 
 /** While a sync run is going, or a manual refresh is awaited, re-read the status this often. */
 export const PRICE_STATUS_POLL_MS = 3_000;
 
 export const PRICE_STATUS_KEY = ["prices", "status"] as const;
+export const PRICE_PROVIDERS_KEY = ["prices", "providers"] as const;
 
 /**
  * The one fetcher behind `["prices","status"]`, so every caller (the hook, the refresh
@@ -43,5 +58,28 @@ export function usePriceStatus() {
     queryFn: () => fetchPriceStatus(qc),
     refetchInterval: (query) =>
       query.state.data?.running ? PRICE_STATUS_POLL_MS : false,
+  });
+}
+
+/** Ordered equity price providers and credential metadata for `/settings/prices`. */
+export function usePriceProviders() {
+  return useQuery({
+    queryKey: PRICE_PROVIDERS_KEY,
+    queryFn: ({ signal }) => getPriceProviders(signal),
+  });
+}
+
+/** Save ordered equity price provider preferences and/or Twelve Data API key. */
+export function useUpdatePriceProviders() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: PriceProvidersUpdate) => updatePriceProviders(payload),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: PRICE_PROVIDERS_KEY });
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(PRICE_PROVIDERS_KEY, data);
+      invalidatePriceProviders(qc);
+    },
   });
 }

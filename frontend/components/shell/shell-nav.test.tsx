@@ -28,6 +28,11 @@ describe("Shell navigation accessibility and mobile search trigger", () => {
 
     const expensesLink = screen.getByRole("link", { name: "Expenses" });
     expect(expensesLink).not.toHaveAttribute("aria-current");
+
+    const settingsGroup = within(nav).getByRole("group", { name: "Settings" });
+    expect(
+      within(settingsGroup).getByRole("link", { name: "Price feeds" }),
+    ).toHaveAttribute("href", "/settings/prices");
   });
 
   it("renders a mobile search trigger in TopBar that opens the CommandPalette", async () => {
@@ -45,7 +50,13 @@ describe("Shell navigation accessibility and mobile search trigger", () => {
 
     await user.click(mobileSearchBtn);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Search" })).toBeInTheDocument();
+    const searchInput = screen.getByRole("textbox", { name: "Search" });
+    expect(searchInput).toBeInTheDocument();
+
+    await user.type(searchInput, "Price feeds");
+    expect(
+      await screen.findByRole("button", { name: /Price feeds/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders active destinations in MobileNav dropdown and omits disabled routes", async () => {
@@ -71,6 +82,10 @@ describe("Shell navigation accessibility and mobile search trigger", () => {
     expect(within(menu).getByRole("menuitem", { name: "Portfolio" })).toHaveAttribute(
       "href",
       "/portfolio",
+    );
+    expect(within(menu).getByRole("menuitem", { name: "Price feeds" })).toHaveAttribute(
+      "href",
+      "/settings/prices",
     );
     expect(within(menu).queryByRole("menuitem", { name: "Reports" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Drive sync" })).not.toBeInTheDocument();

@@ -14,7 +14,6 @@ export type InvestmentAccountType =
 
 export type InvestmentAccountRead = {
   id: number;
-  user_id?: string;
   name: string;
   account_type: InvestmentAccountType;
   provider: string;

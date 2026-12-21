@@ -101,6 +101,12 @@ os.environ["REGISTRATION_ENABLED"] = "true"
 # real feeds at boot. "off" builds no scheduler; tests of the routes install a fake one.
 os.environ["PRICE_REFRESH_MODE"] = "off"
 
+# Isolate price provider credentials and order from any local .env so tests stay deterministic.
+# Default-value tests in tests/test_config.py unset these and pass `_env_file=None`.
+os.environ["TWELVE_DATA_API_KEY"] = ""
+os.environ["PRICE_CREDENTIALS_KEY"] = ""
+os.environ["PRICE_EQUITY_PROVIDERS"] = "yahoo,twelvedata"
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _configure_structlog_for_tests() -> None:

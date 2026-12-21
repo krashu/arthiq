@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   invalidateFriends,
   invalidateInvestmentAccounts,
+  invalidatePriceProviders,
   invalidatePrices,
   invalidateRules,
 } from "./invalidate";
@@ -159,6 +160,32 @@ describe("TanStack Query Invalidation Contract (lib/queries/invalidate.ts)", () 
     invalidatePrices(qc);
 
     for (const key of valued) expect(getQuery(key)?.isStale(), String(key)).toBe(true);
+    for (const key of untouched) expect(getQuery(key)?.isStale(), String(key)).toBe(false);
+  });
+
+  it("invalidates provider settings, price status, and price-valued keys via invalidatePriceProviders", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+    const invalidated: unknown[][] = [
+      ["prices", "providers"],
+      ["prices", "status"],
+      ["holdings", { account_id: null }],
+      ["portfolio", "summary"],
+      ["dashboards", "overview"],
+      ["net-worth", "summary"],
+      ["rebalancing", "evaluate", "all", null],
+      ["instruments"],
+    ];
+    const untouched: unknown[][] = [
+      ["accounts"],
+      ["rules"],
+      ["investment-accounts"],
+    ];
+    for (const key of [...invalidated, ...untouched]) qc.setQueryData(key, {});
+    const getQuery = (queryKey: unknown[]) => qc.getQueryCache().find({ queryKey });
+
+    invalidatePriceProviders(qc);
+
+    for (const key of invalidated) expect(getQuery(key)?.isStale(), String(key)).toBe(true);
     for (const key of untouched) expect(getQuery(key)?.isStale(), String(key)).toBe(false);
   });
 });

@@ -15,11 +15,14 @@ from decimal import Decimal
 from typing import Literal
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_price_scheduler
 from app.core.config import get_settings
+from app.core.security import ACCESS_COOKIE_NAME, create_access_token
 from app.main import app
 from app.models import (
     Instrument,
@@ -28,16 +31,25 @@ from app.models import (
     MarketCorporateAction,
     PriceSyncRun,
     User,
+    UserPriceProvider,
 )
 from app.models.market_pricing import PriceErrorCategoryStr
+from app.services.guest_service import create_guest_sandbox
 from app.services.market_pricing import PricePoint, ensure_instrument, upsert_prices
 from app.services.market_pricing.scheduler import PriceScheduler, SchedulerState
-from app.services.market_pricing.sync import SyncResult
+from app.services.market_pricing.stops import (
+    blocked_category,
+    mark_auth_stopped,
+    mark_rate_limited,
+    user_credential_scope,
+)
+from app.services.market_pricing.sync import SyncResult, clear_rate_limit_stops
 
 _KEY = "INF209K01YV4"  # the ``instrument`` fixture's symbol, which is its price key
 _OTHER_USER = uuid.UUID("00000000-0000-0000-0000-000000000099")
 _STATUS = "/api/v1/prices/status"
 _REFRESH = "/api/v1/prices/refresh"
+_PROVIDERS = "/api/v1/prices/providers"
 
 
 class RecordingScheduler:
@@ -47,9 +59,11 @@ class RecordingScheduler:
 
     def __init__(self) -> None:
         self.requests: list[str] = []
+        self.requesters: list[uuid.UUID | None] = []
 
-    def request(self, trigger: str) -> None:
+    def request(self, trigger: str, *, requester_user_id: uuid.UUID | None = None) -> None:
         self.requests.append(trigger)
+        self.requesters.append(requester_user_id)
 
     def try_manual(self) -> float | None:
         return None
@@ -545,6 +559,7 @@ def test_a_crashed_scheduler_is_logged_at_once(
 def test_creating_an_investment_transaction_nudges(
     client: TestClient,
     instrument: Instrument,
+    seeded_user: User,
     install,  # noqa: ANN001
 ) -> None:
     scheduler = RecordingScheduler()
@@ -553,6 +568,7 @@ def test_creating_an_investment_transaction_nudges(
     _txn(client, instrument.id, "buy", "2026-01-05", "10")
 
     assert scheduler.requests == ["nudge"]
+    assert scheduler.requesters == [seeded_user.id]
 
 
 def test_a_reinvestment_nudges(client: TestClient, instrument: Instrument, install) -> None:  # noqa: ANN001
@@ -695,3 +711,657 @@ def test_a_csv_import_that_adds_nothing_does_not_nudge(client: TestClient, insta
 
     assert again.json()["txns_imported"] == 0
     assert scheduler.requests == []
+
+
+# -- GET / PUT /prices/providers ---------------------------------------------
+
+
+def _register_and_login(client: TestClient, session: Session, email: str) -> User:
+    client.cookies.clear()
+    resp = client.post(
+        "/api/v1/auth/register", json={"email": email, "password": "strong-password-123"}
+    )
+    assert resp.status_code == 201, resp.text
+    user = session.scalar(select(User).where(User.email == email.lower()))
+    assert user is not None
+    return user
+
+
+def test_providers_require_authentication(unauth_client: TestClient) -> None:
+    assert unauth_client.get(_PROVIDERS).status_code == 401
+    assert (
+        unauth_client.put(_PROVIDERS, json={"providers": [{"provider": "yahoo"}]}).status_code
+        == 401
+    )
+
+
+def test_providers_defaults_and_system_key_hint_omission(
+    unauth_client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _register_and_login(unauth_client, session, "prov-default@example.com")
+
+    resp = unauth_client.get(_PROVIDERS)
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "can_manage": True,
+        "providers": [
+            {
+                "provider": "yahoo",
+                "priority": 0,
+                "enabled": True,
+                "has_api_key": False,
+                "api_key_hint": None,
+                "has_system_key": False,
+                "needs_reentry": False,
+            },
+            {
+                "provider": "twelvedata",
+                "priority": 1,
+                "enabled": False,
+                "has_api_key": False,
+                "api_key_hint": None,
+                "has_system_key": False,
+                "needs_reentry": False,
+            },
+        ],
+    }
+
+    # With system .env key set, has_system_key is True, but zero hint from .env ever leaks.
+    sys_secret = "system-env-secret-9876"
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", sys_secret)
+    monkeypatch.setenv("PRICE_EQUITY_PROVIDERS", "twelvedata,yahoo")
+    get_settings.cache_clear()
+    try:
+        resp2 = unauth_client.get(_PROVIDERS)
+        assert resp2.status_code == 200
+        assert sys_secret not in resp2.text
+        assert "9876" not in resp2.text
+        assert resp2.json() == {
+            "can_manage": True,
+            "providers": [
+                {
+                    "provider": "twelvedata",
+                    "priority": 0,
+                    "enabled": True,
+                    "has_api_key": False,
+                    "api_key_hint": None,
+                    "has_system_key": True,
+                    "needs_reentry": False,
+                },
+                {
+                    "provider": "yahoo",
+                    "priority": 1,
+                    "enabled": True,
+                    "has_api_key": False,
+                    "api_key_hint": None,
+                    "has_system_key": False,
+                    "needs_reentry": False,
+                },
+            ],
+        }
+    finally:
+        get_settings.cache_clear()
+
+
+def test_providers_guest_and_demo_are_read_only_403(
+    client: TestClient, unauth_client: TestClient, session: Session
+) -> None:
+    # `client` is authenticated as seeded_user (DEMO_EMAIL).
+    demo_get = client.get(_PROVIDERS)
+    assert demo_get.status_code == 200
+    assert demo_get.json()["can_manage"] is False
+    demo_put = client.put(_PROVIDERS, json={"providers": [{"provider": "yahoo", "enabled": True}]})
+    assert demo_put.status_code == 403
+
+    guest, _ = create_guest_sandbox(session)
+    session.commit()
+    unauth_client.cookies.clear()
+    unauth_client.cookies.set(ACCESS_COOKIE_NAME, create_access_token(guest.id))
+    guest_get = unauth_client.get(_PROVIDERS)
+    assert guest_get.status_code == 200
+    assert guest_get.json()["can_manage"] is False
+    guest_put = unauth_client.put(
+        _PROVIDERS, json={"providers": [{"provider": "yahoo", "enabled": True}]}
+    )
+    assert guest_put.status_code == 403
+
+
+def test_providers_put_encrypts_masks_preserves_and_clears_api_key(
+    unauth_client: TestClient, session: Session
+) -> None:
+    user = _register_and_login(unauth_client, session, "prov-save@example.com")
+    secret_1 = "td-live-secret-abcd"
+    secret_2 = "td-rotated-secret-wxyz"
+
+    put1 = unauth_client.put(
+        _PROVIDERS,
+        json={
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": secret_1},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+    )
+    assert put1.status_code == 200, put1.text
+    assert secret_1 not in put1.text
+    assert put1.json() == {
+        "can_manage": True,
+        "providers": [
+            {
+                "provider": "twelvedata",
+                "priority": 0,
+                "enabled": True,
+                "has_api_key": True,
+                "api_key_hint": "****abcd",
+                "has_system_key": False,
+                "needs_reentry": False,
+            },
+            {
+                "provider": "yahoo",
+                "priority": 1,
+                "enabled": True,
+                "has_api_key": False,
+                "api_key_hint": None,
+                "has_system_key": False,
+                "needs_reentry": False,
+            },
+        ],
+    }
+
+    # DB holds encrypted ciphertext, never plaintext.
+    rows = list(
+        session.scalars(
+            select(UserPriceProvider)
+            .where(UserPriceProvider.user_id == user.id)
+            .order_by(UserPriceProvider.priority)
+        )
+    )
+    assert [(r.provider, r.priority, r.enabled) for r in rows] == [
+        ("twelvedata", 0, True),
+        ("yahoo", 1, True),
+    ]
+    assert rows[0].api_key_encrypted is not None
+    assert secret_1 not in rows[0].api_key_encrypted
+
+    # Reorder with api_key omitted -> preserves existing encrypted key!
+    put2 = unauth_client.put(
+        _PROVIDERS,
+        json={
+            "providers": [
+                {"provider": "yahoo", "enabled": True},
+                {"provider": "twelvedata", "enabled": True},
+            ]
+        },
+    )
+    assert put2.status_code == 200
+    assert put2.json()["providers"][1]["priority"] == 1
+    assert put2.json()["providers"][1]["has_api_key"] is True
+    assert put2.json()["providers"][1]["api_key_hint"] == "****abcd"
+
+    # Update to new key -> hint changes, secret still absent from response.
+    put3 = unauth_client.put(
+        _PROVIDERS,
+        json={
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": secret_2},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+    )
+    assert put3.status_code == 200
+    assert secret_2 not in put3.text
+    assert put3.json()["providers"][0]["api_key_hint"] == "****wxyz"
+
+    # Clear key while disabling twelvedata (no system key exists).
+    put4 = unauth_client.put(
+        _PROVIDERS,
+        json={
+            "providers": [
+                {"provider": "yahoo", "enabled": True},
+                {"provider": "twelvedata", "enabled": False, "clear_api_key": True},
+            ]
+        },
+    )
+    assert put4.status_code == 200
+    assert put4.json()["providers"][1]["has_api_key"] is False
+    assert put4.json()["providers"][1]["api_key_hint"] is None
+
+
+def test_providers_needs_reentry_on_key_rotation(
+    unauth_client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key1 = Fernet.generate_key().decode("ascii")
+    key2 = Fernet.generate_key().decode("ascii")
+    monkeypatch.setenv("PRICE_CREDENTIALS_KEY", key1)
+    get_settings.cache_clear()
+    try:
+        _register_and_login(unauth_client, session, "prov-reentry@example.com")
+        save = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True, "api_key": "td-key-rot-1234"},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert save.status_code == 200
+
+        # Rotate PRICE_CREDENTIALS_KEY -> GET reports needs_reentry=True, has_api_key=False.
+        monkeypatch.setenv("PRICE_CREDENTIALS_KEY", key2)
+        get_settings.cache_clear()
+        after = unauth_client.get(_PROVIDERS)
+        assert after.status_code == 200
+        td = after.json()["providers"][0]
+        assert (td["has_api_key"], td["api_key_hint"], td["needs_reentry"]) == (False, None, True)
+
+        # Re-enabling twelvedata without supplying a replacement key (and no .env key) -> 422.
+        refused = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert refused.status_code == 422
+    finally:
+        get_settings.cache_clear()
+
+
+def test_providers_needs_reentry_with_system_key_requires_clear_or_replace(
+    unauth_client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key1 = Fernet.generate_key().decode("ascii")
+    key2 = Fernet.generate_key().decode("ascii")
+    monkeypatch.setenv("PRICE_CREDENTIALS_KEY", key1)
+    get_settings.cache_clear()
+    try:
+        user = _register_and_login(unauth_client, session, "prov-reentry-sys@example.com")
+        save = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True, "api_key": "td-key-rot-sys"},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert save.status_code == 200
+
+        # Rotate key AND enable system TWELVE_DATA_API_KEY.
+        monkeypatch.setenv("PRICE_CREDENTIALS_KEY", key2)
+        monkeypatch.setenv("TWELVE_DATA_API_KEY", "env-system-fallback-key")
+        get_settings.cache_clear()
+
+        # Saving enabled=True without clearing or replacing the unreadable personal key -> 422.
+        refused = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert refused.status_code == 422
+
+        # Clearing the unreadable key while keeping enabled=True works and uses the system key.
+        cleared = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True, "clear_api_key": True},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert cleared.status_code == 200
+        td = cleared.json()["providers"][0]
+        assert (td["enabled"], td["has_api_key"], td["has_system_key"], td["needs_reentry"]) == (
+            True,
+            False,
+            True,
+            False,
+        )
+        row = session.scalar(
+            select(UserPriceProvider).where(
+                UserPriceProvider.user_id == user.id,
+                UserPriceProvider.provider == "twelvedata",
+            )
+        )
+        assert row is not None and row.api_key_encrypted is None
+    finally:
+        get_settings.cache_clear()
+
+
+def test_providers_partial_put_and_clear_with_system_key(
+    unauth_client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = _register_and_login(unauth_client, session, "prov-partial@example.com")
+    initial = unauth_client.put(
+        _PROVIDERS,
+        json={
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": "td-keep-partial-11"},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+    )
+    assert initial.status_code == 200
+
+    # Omitting twelvedata disables it cleanly while preserving existing encrypted key.
+    partial = unauth_client.put(
+        _PROVIDERS,
+        json={"providers": [{"provider": "yahoo", "enabled": True}]},
+    )
+    assert partial.status_code == 200
+    assert partial.json()["providers"] == [
+        {
+            "provider": "yahoo",
+            "priority": 0,
+            "enabled": True,
+            "has_api_key": False,
+            "api_key_hint": None,
+            "has_system_key": False,
+            "needs_reentry": False,
+        },
+        {
+            "provider": "twelvedata",
+            "priority": 1,
+            "enabled": False,
+            "has_api_key": True,
+            "api_key_hint": "****l-11",
+            "has_system_key": False,
+            "needs_reentry": False,
+        },
+    ]
+
+    # With TWELVE_DATA_API_KEY configured, clear_api_key=True while enabled=True succeeds.
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "env-system-key-0001")
+    get_settings.cache_clear()
+    try:
+        cleared = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "yahoo", "enabled": True},
+                    {"provider": "twelvedata", "enabled": True, "clear_api_key": True},
+                ]
+            },
+        )
+        assert cleared.status_code == 200
+        td = cleared.json()["providers"][1]
+        assert (td["enabled"], td["has_api_key"], td["has_system_key"]) == (True, False, True)
+        row = session.scalar(
+            select(UserPriceProvider).where(
+                UserPriceProvider.user_id == user.id,
+                UserPriceProvider.provider == "twelvedata",
+            )
+        )
+        assert row is not None and row.api_key_encrypted is None
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"providers": []},
+        {"providers": [{"provider": "unknown", "enabled": True}]},
+        {"providers": [{"provider": "unknown", "enabled": True, "api_key": "secret-val-9999"}]},
+        {"providers": [{"enabled": True, "api_key": "secret-val-9999"}]},
+        {
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": ["secret-val-9999"]}
+            ]
+        },
+        {"providers": "secret-val-9999"},
+        {
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": "secret-val-9999"}
+            ],
+            "unexpected": {"api_key": "secret-val-9999"},
+        },
+        {
+            "providers": [
+                {"provider": "yahoo", "enabled": True},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+        {
+            "providers": [
+                {"provider": "yahoo", "enabled": False},
+                {"provider": "twelvedata", "enabled": False},
+            ]
+        },
+        {
+            "providers": [
+                {"provider": "twelvedata", "enabled": True},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+        {
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": "   "},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+        {
+            "providers": [
+                {
+                    "provider": "twelvedata",
+                    "enabled": True,
+                    "api_key": "secret-val-9999",
+                    "clear_api_key": True,
+                },
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+        {
+            "providers": [
+                {"provider": "yahoo", "enabled": True, "api_key": "secret-val-9999"},
+            ]
+        },
+        {
+            "providers": [
+                {"provider": "yahoo", "enabled": True, "clear_api_key": True},
+            ]
+        },
+        {
+            "providers": [
+                {
+                    "provider": "twelvedata",
+                    "enabled": True,
+                    "api_key": "secret-val-9999-" + ("x" * 250),
+                },
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+        {
+            "providers": [
+                {
+                    "provider": "twelvedata",
+                    "enabled": True,
+                    "api_key": "secret-val-9999",
+                    "unexpected_extra": True,
+                },
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+    ],
+    ids=[
+        "empty",
+        "unknown-provider",
+        "unknown-provider-with-api-key",
+        "missing-provider-with-api-key",
+        "non-string-api-key",
+        "scalar-providers-secret",
+        "extra-outer-object-with-api-key",
+        "duplicate-provider",
+        "none-enabled",
+        "twelvedata-without-key",
+        "blank-api-key",
+        "api-key-and-clear-conflict",
+        "yahoo-with-api-key",
+        "yahoo-with-clear-api-key",
+        "oversized-api-key",
+        "extra-forbid-with-api-key",
+    ],
+)
+def test_providers_put_422_validation_never_echoes_secret(
+    unauth_client: TestClient, session: Session, payload: object
+) -> None:
+    _register_and_login(unauth_client, session, f"prov-val-{uuid.uuid4().hex[:8]}@example.com")
+    resp = unauth_client.put(_PROVIDERS, json=payload)
+    assert resp.status_code == 422
+    assert "secret-val-9999" not in resp.text
+    assert "x" * 50 not in resp.text
+
+
+def test_price_provider_update_item_openapi_uses_closed_enum() -> None:
+    schema = app.openapi()["components"]["schemas"]["PriceProviderUpdateItem"]
+    assert schema["properties"]["provider"]["enum"] == ["yahoo", "twelvedata"]
+
+
+def test_providers_material_update_clears_scoped_stops_and_resets_failing_instruments(
+    unauth_client: TestClient, session: Session
+) -> None:
+    clear_rate_limit_stops()
+    try:
+        user_a = _register_and_login(unauth_client, session, "prov-reset-a@example.com")
+        user_b = User(id=uuid.uuid4(), email="prov-reset-b@example.com")
+        session.add(user_b)
+        session.flush()
+
+        # User A owns a failing + healthy US equity; User B owns a different failing US equity.
+        inst_a_fail = Instrument(
+            user_id=user_a.id,
+            symbol="FAILA",
+            name="Fail A",
+            asset_class="us_equity",
+            currency="USD",
+            exchange="NASDAQ",
+        )
+        inst_a_ok = Instrument(
+            user_id=user_a.id,
+            symbol="OKA",
+            name="OK A",
+            asset_class="us_equity",
+            currency="USD",
+            exchange="NASDAQ",
+        )
+        inst_b_fail = Instrument(
+            user_id=user_b.id,
+            symbol="FAILB",
+            name="Fail B",
+            asset_class="us_equity",
+            currency="USD",
+            exchange="NASDAQ",
+        )
+        session.add_all([inst_a_fail, inst_a_ok, inst_b_fail])
+        session.flush()
+
+        m_a_fail = ensure_instrument(session, "NASDAQ:FAILA")
+        m_a_fail.last_error_category = "upstream"
+        m_a_fail.last_attempt_for = date(2026, 6, 25)
+        m_a_fail.upstream_dead = True
+        m_a_fail.not_found_count = 3
+
+        m_a_ok = ensure_instrument(session, "NASDAQ:OKA")
+        m_a_ok.last_error_category = None
+        m_a_ok.last_attempt_for = date(2026, 6, 25)
+
+        m_b_fail = ensure_instrument(session, "NASDAQ:FAILB")
+        m_b_fail.last_error_category = "upstream"
+        m_b_fail.last_attempt_for = date(2026, 6, 25)
+        m_b_fail.upstream_dead = True
+        m_b_fail.not_found_count = 3
+        session.commit()
+
+        # Seed scoped stops for both User A and User B.
+        mark_auth_stopped("twelvedata", user_credential_scope(user_a.id))
+        mark_rate_limited("twelvedata", user_credential_scope(user_b.id))
+
+        # 1) Material provider change (+ key) -> clears User A stops + resets FAILA + clears dead.
+        resp1 = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True, "api_key": "td-key-a-1111"},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert resp1.status_code == 200
+        assert blocked_category("twelvedata", user_credential_scope(user_a.id)) is None
+        assert blocked_category("twelvedata", user_credential_scope(user_b.id)) == "rate_limited"
+
+        session.expire_all()
+        assert (m_a_fail.last_attempt_for, m_a_fail.upstream_dead, m_a_fail.not_found_count) == (
+            None,
+            False,
+            0,
+        )
+        assert m_a_ok.last_attempt_for == date(2026, 6, 25)
+        assert (m_b_fail.last_attempt_for, m_b_fail.upstream_dead, m_b_fail.not_found_count) == (
+            date(2026, 6, 25),
+            True,
+            3,
+        )
+
+        # 2) Key-only change (providers unchanged): resets last_attempt_for, keeps upstream_dead!
+        m_a_fail.last_attempt_for = date(2026, 6, 26)
+        m_a_fail.upstream_dead = True
+        m_a_fail.not_found_count = 3
+        session.commit()
+        mark_rate_limited("twelvedata", user_credential_scope(user_a.id))
+
+        resp2 = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True, "api_key": "td-key-a-2222"},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert resp2.status_code == 200
+        assert blocked_category("twelvedata", user_credential_scope(user_a.id)) is None
+        session.expire_all()
+        assert m_a_fail.last_attempt_for is None
+        assert m_a_fail.upstream_dead is True
+
+        # 3) Non-material idempotent PUT (no key, same order/enabled) keeps last_attempt_for.
+        m_a_fail.last_attempt_for = date(2026, 6, 26)
+        session.commit()
+        resp3 = unauth_client.put(
+            _PROVIDERS,
+            json={
+                "providers": [
+                    {"provider": "twelvedata", "enabled": True},
+                    {"provider": "yahoo", "enabled": True},
+                ]
+            },
+        )
+        assert resp3.status_code == 200
+        session.expire_all()
+        assert m_a_fail.last_attempt_for == date(2026, 6, 26)
+    finally:
+        clear_rate_limit_stops()
+
+
+def test_refresh_propagates_requester_user_id_to_scheduler(
+    client: TestClient,
+    seeded_user: User,
+    install,  # noqa: ANN001
+) -> None:
+    scheduler = RecordingScheduler()
+    install(scheduler)
+
+    resp = client.post(_REFRESH)
+
+    assert resp.status_code == 202
+    assert scheduler.requests == ["manual"]
+    assert scheduler.requesters == [seeded_user.id]

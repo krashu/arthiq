@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortfolioDashboardView } from "./portfolio-dashboard-view";
 import { renderWithProviders, screen } from "@/tests/helpers/test-utils";
 import { server } from "@/tests/mocks/server";
@@ -79,6 +79,15 @@ const mockTimeseries: PortfolioTimeseriesResponse = {
 };
 
 describe("PortfolioDashboardView", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("renders live dashboard with monochrome tab icons and synchronized controls", async () => {
     server.use(
       http.get("*/api/v1/investment-accounts", () =>

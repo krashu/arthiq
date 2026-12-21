@@ -16,6 +16,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 
 import httpx
 import pytest
@@ -24,30 +25,39 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.clock import BUSINESS_TZ
+from app.core.config import get_settings
 from app.core.db import make_engine
+from app.core.demo import DEMO_EMAIL
+from app.core.secret_box import encrypt_secret
 from app.models import (
     Benchmark,
     FxRateQuote,
     Instrument,
     InvestmentAccount,
     InvestmentTransaction,
+    MarketCorporateAction,
     MarketInstrument,
     MarketPriceHistory,
     PriceSyncRun,
     User,
+    UserPriceProvider,
 )
 from app.models.base import Base
 from app.models.instrument import AssetClassStr, ExchangeStr, PricingModeStr
 from app.models.investment_transaction import InvestmentTxnTypeStr
 from app.models.market_pricing import PriceSyncTriggerStr
+from app.models.price_provider import PriceProviderStr
 from app.parsers import AmfiNavRow
 from app.services.market_pricing import (
     AmfiBulkClient,
     FetchResult,
     HostGate,
     HostPolicy,
+    PlanRestrictedError,
     PricePoint,
+    ProviderAuthError,
     RateLimited,
+    SplitEvent,
     TransientUpstreamError,
     apply_fetch_result,
     default_host_policies,
@@ -64,6 +74,7 @@ from app.services.market_pricing.sync import (
     _amfi_pace,
     attempt_for,
     clear_rate_limit_stops,
+    clear_user_provider_stops,
     due,
     key_states,
     sync_prices,
@@ -1590,3 +1601,767 @@ def test_fx_with_every_usd_trade_in_the_future_asks_for_today_only(session: Sess
 
     assert rig.fx_requests == [("2026-06-26", "2026-06-26", 0)]
     assert result.error_categories == []
+
+
+# ---------------------------------------------------------------------------
+# Multi-provider equity fallback, plan cache, and multi-tenant isolation
+# ---------------------------------------------------------------------------
+
+
+def _set_user_providers(
+    session: Session,
+    user_id: uuid.UUID,
+    entries: list[tuple[PriceProviderStr, bool, str | None]],
+) -> None:
+    for priority, (provider, enabled, raw_key) in enumerate(entries):
+        session.add(
+            UserPriceProvider(
+                user_id=user_id,
+                provider=provider,
+                priority=priority,
+                enabled=enabled,
+                api_key_encrypted=encrypt_secret(raw_key) if raw_key is not None else None,
+            )
+        )
+    session.commit()
+
+
+def test_tracked_keys_owner_ids_exclude_closed_and_archived_positions(
+    session: Session, user: User
+) -> None:
+    other = User(id=uuid.uuid4())
+    third = User(id=uuid.uuid4())
+    session.add_all([other, third])
+    session.flush()
+    acc_a = _account(session, user.id)
+    acc_b = _account(session, other.id)
+    acc_c = _account(session, third.id)
+
+    # User A holds open NVDA; User B bought and sold NVDA (closed); User C archived NVDA with units.
+    nvda_a = _instrument(
+        session, user.id, symbol="NVDA", asset_class="us_equity", exchange="NASDAQ"
+    )
+    _txn(session, nvda_a, "buy", "5", date(2026, 1, 1), account_id=acc_a)
+
+    nvda_b = _instrument(
+        session, other.id, symbol="NVDA", asset_class="us_equity", exchange="NASDAQ"
+    )
+    _txn(session, nvda_b, "buy", "5", date(2026, 1, 1), account_id=acc_b)
+    _txn(session, nvda_b, "sell", "5", date(2026, 2, 1), account_id=acc_b)
+
+    nvda_c = _instrument(
+        session,
+        third.id,
+        symbol="NVDA",
+        asset_class="us_equity",
+        exchange="NASDAQ",
+        archived_at=datetime(2026, 3, 1),
+    )
+    _txn(session, nvda_c, "buy", "2", date(2026, 1, 1), account_id=acc_c)
+
+    # Closed position solely owned by User A has empty owner_ids.
+    closed_a = _instrument(
+        session, user.id, symbol="AAPL", asset_class="us_equity", exchange="NASDAQ"
+    )
+    _txn(session, closed_a, "buy", "1", date(2026, 1, 1), account_id=acc_a)
+    _txn(session, closed_a, "sell", "1", date(2026, 2, 1), account_id=acc_a)
+
+    keys = _by_key(tracked_keys(session))
+    assert keys["NASDAQ:NVDA"].owner_ids == frozenset({user.id})
+    assert keys["NASDAQ:AAPL"].owner_ids == frozenset()
+
+
+def test_fallback_yahoo_to_twelvedata_recovers_with_ok_and_updates_source(
+    rig: Rig, session: Session
+) -> None:
+    from fractions import Fraction
+
+    rig.hold("NVDA", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("yahoo", True, None), ("twelvedata", True, "td-user-key-1234")],
+    )
+    td = FakeProvider("twelvedata")
+    td.series["NASDAQ:NVDA"] = [pt(FRI, 140)]
+    td.splits["NASDAQ:NVDA"] = [SplitEvent(FRI, Fraction(2), Fraction(1))]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.failures["NVDA"] = [RateLimited("HTTP 429")]
+
+    result = rig.run()
+
+    assert result.outcome == "ok"
+    assert result.error_categories == []
+    assert result.keys_fetched == 1
+    assert rig.yahoo.calls == [("NVDA", None)]
+    assert td.calls == [("NASDAQ:NVDA", None)]
+    assert td.api_keys_seen == ["td-user-key-1234"]
+    assert closes(session, "NASDAQ:NVDA") == [FRI]
+    row = market_row(session, "NASDAQ:NVDA")
+    assert row.source == "twelvedata"
+    assert row.last_error_category is None
+    assert row.last_error is None
+    assert row.not_found_count == 0
+    action = session.scalar(
+        select(MarketCorporateAction).where(MarketCorporateAction.instrument_id == row.id)
+    )
+    assert action is not None and action.source == "twelvedata"
+
+
+def test_fallback_twelvedata_to_yahoo_recovers_with_ok_and_updates_source(
+    rig: Rig, session: Session
+) -> None:
+    rig.hold("NVDA", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-user-key-5678"), ("yahoo", True, None)],
+    )
+    td = FakeProvider("twelvedata")
+    td.failures["NASDAQ:NVDA"] = [RateLimited("429 credits exhausted")]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["NVDA"] = [pt(FRI, 142)]
+
+    result = rig.run()
+
+    assert result.outcome == "ok"
+    assert result.error_categories == []
+    assert td.calls == [("NASDAQ:NVDA", None)]
+    assert rig.yahoo.calls == [("NVDA", None)]
+    assert closes(session, "NASDAQ:NVDA") == [FRI]
+    assert market_row(session, "NASDAQ:NVDA").source == "yahoo"
+
+
+def test_plan_restricted_nse_bse_cache_skips_remaining_keys_with_zero_sleep(
+    rig: Rig, session: Session
+) -> None:
+    rig.hold("AAA")  # NSE:AAA
+    rig.hold("BBB")  # NSE:BBB
+    rig.hold("NVDA", usd=True)  # NASDAQ:NVDA
+    inst_bse = _instrument(session, rig.user_id, symbol="500325", exchange="BSE")
+    _txn(session, inst_bse, "buy", "2", date(2026, 1, 5), account_id=rig.account)
+    session.commit()
+
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-basic-key-9999"), ("yahoo", True, None)],
+    )
+    td = FakeProvider("twelvedata")
+    td.failures["NSE:AAA"] = [PlanRestrictedError("NSE requires Grow plan")]
+    td.failures["BSE:500325"] = [PlanRestrictedError("BSE requires Grow plan")]
+    td.series["NASDAQ:NVDA"] = [pt(FRI, 150)]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["AAA.NS"] = [pt(FRI, 100)]
+    rig.yahoo.series["BBB.NS"] = [pt(FRI, 200)]
+    rig.yahoo.series["500325.BO"] = [pt(FRI, 300)]
+
+    result = rig.run()
+
+    assert result.outcome == "ok"
+    assert result.error_categories == []
+    # NSE:BBB skipped TD completely (only BSE:500325, NASDAQ:NVDA, NSE:AAA hit TD).
+    assert [c[0] for c in td.calls] == ["BSE:500325", "NASDAQ:NVDA", "NSE:AAA"]
+    assert rig.clock.slept.count(8.0) == 2  # 0s TD gate sleep for skipped NSE:BBB
+    # Between BSE:500325 -> NASDAQ:NVDA -> NSE:AAA, TD slept 8s each; NSE:BBB waited 0s on TD.
+    assert [c[0] for c in rig.yahoo.calls] == ["500325.BO", "AAA.NS", "BBB.NS"]
+    assert market_row(session, "NSE:AAA").source == "yahoo"
+    assert market_row(session, "NSE:BBB").source == "yahoo"
+    assert market_row(session, "BSE:500325").source == "yahoo"
+    assert market_row(session, "NASDAQ:NVDA").source == "twelvedata"
+
+
+def test_plan_restricted_and_auth_errors_persist_as_upstream_never_leak_secret(
+    rig: Rig, session: Session
+) -> None:
+    secret = "td-secret-never-store-1234"
+    rig.hold("RELIANCE")
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, secret), ("yahoo", False, None)],
+    )
+    td = FakeProvider("twelvedata")
+    td.failures["NSE:RELIANCE"] = [PlanRestrictedError(f"plan error for {secret}")]
+    rig.sources = replace(rig.sources, twelvedata=td)
+
+    first = rig.run("slot")
+    assert first.outcome == "partial"
+    assert first.error_categories == ["upstream"]
+    row = market_row(session, "NSE:RELIANCE")
+    assert row.last_error_category == "upstream"
+    assert row.last_error is not None and secret not in row.last_error
+    assert row.not_found_count == 0
+    assert row.last_attempt_for is None
+
+    # Auth failure also persists as "upstream" and scrubs any secret from message.
+    td.failures["NSE:RELIANCE"] = [ProviderAuthError(f"invalid apikey {secret}")]
+    second = rig.run("slot")
+    assert second.outcome == "partial"
+    assert second.error_categories == ["upstream"]
+    row = market_row(session, "NSE:RELIANCE")
+    assert row.last_error_category == "upstream"
+    assert row.last_error is not None and secret not in row.last_error
+
+
+def test_scoped_401_and_429_isolate_tenants_and_env_scope(
+    rig: Rig, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "env-system-key-0000")
+    monkeypatch.setenv("PRICE_EQUITY_PROVIDERS", "twelvedata,yahoo")
+    get_settings.cache_clear()
+    try:
+        user_b = User(id=uuid.uuid4())
+        user_c = User(id=uuid.uuid4())
+        session.add_all([user_b, user_c])
+        session.flush()
+        acc_b = _account(session, user_b.id)
+        acc_c = _account(session, user_c.id)
+
+        # User A holds A1, A2; User B holds B1; User C (no DB config) holds C1 (env scope).
+        rig.hold("A1", usd=True)
+        rig.hold("A2", usd=True)
+        inst_b1 = _instrument(
+            session, user_b.id, symbol="B1", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, inst_b1, "buy", "5", date(2026, 1, 5), account_id=acc_b)
+        inst_c1 = _instrument(
+            session, user_c.id, symbol="C1", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, inst_c1, "buy", "5", date(2026, 1, 5), account_id=acc_c)
+        session.commit()
+
+        _set_user_providers(session, rig.user_id, [("twelvedata", True, "bad-key-user-a")])
+        _set_user_providers(session, user_b.id, [("twelvedata", True, "good-key-user-b")])
+
+        td = FakeProvider("twelvedata")
+        td.failures["NASDAQ:A1"] = [ProviderAuthError("401 invalid key")]
+        td.series["NASDAQ:A2"] = [pt(FRI, 100)]
+        td.series["NASDAQ:B1"] = [pt(FRI, 200)]
+        td.series["NASDAQ:C1"] = [pt(FRI, 300)]
+        rig.sources = replace(rig.sources, twelvedata=td)
+        rig.yahoo.series["C1"] = [pt(FRI, 300)]
+
+        first = rig.run("slot")
+
+        # A1 failed 401 -> A2 skipped TD! B1 and C1 still succeeded via TD!
+        assert [c[0] for c in td.calls] == ["NASDAQ:A1", "NASDAQ:B1", "NASDAQ:C1"]
+        assert td.api_keys_seen == ["bad-key-user-a", "good-key-user-b", "env-system-key-0000"]
+        assert closes(session, "NASDAQ:B1") == [FRI]
+        assert closes(session, "NASDAQ:C1") == [FRI]
+        assert closes(session, "NASDAQ:A2") == []
+        assert first.outcome == "partial"
+
+        # Now test 429 isolation: B1 hits 429 on nudge; env-scope C2 still runs!
+        td.calls.clear()
+        td.api_keys_seen.clear()
+        inst_b2 = _instrument(
+            session, user_b.id, symbol="B2", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, inst_b2, "buy", "5", date(2026, 1, 5), account_id=acc_b)
+        inst_b3 = _instrument(
+            session, user_b.id, symbol="B3", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, inst_b3, "buy", "5", date(2026, 1, 5), account_id=acc_b)
+        inst_c2 = _instrument(
+            session, user_c.id, symbol="C2", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, inst_c2, "buy", "5", date(2026, 1, 5), account_id=acc_c)
+        session.commit()
+
+        td.failures["NASDAQ:B2"] = [RateLimited("429 user B quota")]
+        td.series["NASDAQ:B3"] = [pt(FRI, 250)]
+        td.series["NASDAQ:C2"] = [pt(FRI, 350)]
+
+        second = rig.run("nudge")
+        # A2 still auth-stopped, B2 hit 429 so B3 skipped, C2 (env) succeeded!
+        assert [c[0] for c in td.calls] == ["NASDAQ:B2", "NASDAQ:C2"]
+        assert closes(session, "NASDAQ:C2") == [FRI]
+        assert second.outcome == "partial"
+
+        # Clearing User A's stops lets A retry without needing a manual run.
+        clear_user_provider_stops(rig.user_id)
+        td.calls.clear()
+        td.series["NASDAQ:A1"] = [pt(FRI, 110)]
+        rig.run("nudge")
+        assert "NASDAQ:A1" in [c[0] for c in td.calls]
+        assert "NASDAQ:A2" in [c[0] for c in td.calls]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_multi_owner_and_requester_key_isolation(
+    rig: Rig, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "env-shared-key-0001")
+    monkeypatch.setenv("PRICE_EQUITY_PROVIDERS", "twelvedata,yahoo")
+    get_settings.cache_clear()
+    try:
+        user_b = User(id=uuid.uuid4())
+        session.add(user_b)
+        session.flush()
+        acc_b = _account(session, user_b.id)
+
+        # Shared key NVDA (A + B), sole A key AAPL, sole B key MSFT.
+        rig.hold("NVDA", usd=True)
+        rig.hold("AAPL", usd=True)
+        nvda_b = _instrument(
+            session, user_b.id, symbol="NVDA", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, nvda_b, "buy", "3", date(2026, 1, 5), account_id=acc_b)
+        msft_b = _instrument(
+            session, user_b.id, symbol="MSFT", asset_class="us_equity", exchange="NASDAQ"
+        )
+        _txn(session, msft_b, "buy", "3", date(2026, 1, 5), account_id=acc_b)
+        session.commit()
+
+        _set_user_providers(session, rig.user_id, [("twelvedata", True, "user-a-key-1111")])
+        _set_user_providers(session, user_b.id, [("twelvedata", True, "user-b-key-2222")])
+
+        td = FakeProvider("twelvedata")
+        td.series["NASDAQ:AAPL"] = [pt(FRI, 100)]
+        td.series["NASDAQ:MSFT"] = [pt(FRI, 200)]
+        td.series["NASDAQ:NVDA"] = [pt(FRI, 300)]
+        rig.sources = replace(rig.sources, twelvedata=td)
+
+        # Slot run (no requester): AAPL uses A's key, MSFT uses B's key, shared NVDA uses .env key.
+        res = rig.run("slot")
+        assert res.outcome == "ok"
+        assert dict(zip([c[0] for c in td.calls], td.api_keys_seen, strict=True)) == {
+            "NASDAQ:AAPL": "user-a-key-1111",
+            "NASDAQ:MSFT": "user-b-key-2222",
+            "NASDAQ:NVDA": "env-shared-key-0001",
+        }
+
+        # Manual run requested by A: shared NVDA uses A's key, MSFT (sole B) NEVER uses A's key!
+        td.calls.clear()
+        td.api_keys_seen.clear()
+        td.series["NASDAQ:AAPL"] = [pt(FRI, 100), pt(NEXT_MON, 101)]
+        td.series["NASDAQ:MSFT"] = [pt(FRI, 200), pt(NEXT_MON, 201)]
+        td.series["NASDAQ:NVDA"] = [pt(FRI, 300), pt(NEXT_MON, 301)]
+        rig.yahoo.series["^NSEI"] = [pt(NEXT_MON, 24_100)]
+        rig.clock.now = _at(NEXT_TUE, 8)
+        res2 = sync_prices(
+            trigger="manual",
+            session_factory=lambda: nullcontext(session),
+            sources=rig.sources,
+            now=rig.clock,
+            requester_user_id=rig.user_id,
+        )
+        assert res2.outcome == "ok"
+        assert dict(zip([c[0] for c in td.calls], td.api_keys_seen, strict=True)) == {
+            "NASDAQ:AAPL": "user-a-key-1111",
+            "NASDAQ:MSFT": "user-b-key-2222",
+            "NASDAQ:NVDA": "user-a-key-1111",
+        }
+    finally:
+        get_settings.cache_clear()
+
+
+def test_mf_fx_index_and_yahoo_prefix_never_route_to_twelvedata(rig: Rig, session: Session) -> None:
+    rig.hold("FUND", amfi_code="119551")
+    inst_fx_idx = _instrument(
+        session, rig.user_id, symbol="CSPX.L", asset_class="us_etf", exchange="OTHER"
+    )
+    _txn(session, inst_fx_idx, "buy", "1", date(2026, 1, 5), account_id=rig.account)
+    inst_voo = _instrument(
+        session, rig.user_id, symbol="VOO", asset_class="us_etf", exchange="OTHER"
+    )
+    _txn(session, inst_voo, "buy", "1", date(2026, 1, 5), account_id=rig.account)
+    session.commit()
+
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-user-key-9999"), ("yahoo", True, None)],
+    )
+    td = FakeProvider("twelvedata")
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.mfapi.series["119551"] = [pt(FRI, 50)]
+    rig.yahoo.series["CSPX.L"] = [pt(FRI, 500)]
+    rig.yahoo.series["VOO"] = [pt(FRI, 400)]
+
+    # Also test INDEX:NSEI by clearing its seeded close or checking MF/YAHOO:*.
+    result = rig.run()
+
+    assert result.outcome == "ok"
+    assert td.calls == []
+    assert closes(session, "AMFI:119551") == [FRI]
+    assert closes(session, "YAHOO:CSPX.L") == [FRI]
+    assert closes(session, "YAHOO:VOO") == [FRI]
+
+
+def test_not_found_count_attribution_across_fallbacks(rig: Rig, session: Session) -> None:
+    rig.hold("BOTH_NF", usd=True)
+    rig.hold("PRI_429", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("yahoo", True, None), ("twelvedata", True, "td-user-key-nf00")],
+    )
+    td = FakeProvider("twelvedata")
+    rig.sources = replace(rig.sources, twelvedata=td)
+
+    # First run: BOTH_NF not found on Yahoo and TD -> count=1, attempt=FRI.
+    # PRI_429: Yahoo raises RateLimited, TD returns not_found -> count MUST stay 0!
+    rig.yahoo.failures["PRI_429"] = [RateLimited("429")]
+
+    first = rig.run("slot")
+    assert first.outcome == "partial"
+    both_row = market_row(session, "NASDAQ:BOTH_NF")
+    assert (both_row.not_found_count, both_row.last_attempt_for, both_row.last_error_category) == (
+        1,
+        FRI,
+        "not_found",
+    )
+    pri_429_row = market_row(session, "NASDAQ:PRI_429")
+    assert (pri_429_row.not_found_count, pri_429_row.last_attempt_for) == (0, None)
+    assert pri_429_row.last_error_category == "rate_limited"
+
+    # Now flip order to twelvedata -> yahoo; TD raises PlanRestrictedError on NSE, Yahoo not_found.
+    session.query(UserPriceProvider).filter(UserPriceProvider.user_id == rig.user_id).delete()
+    session.commit()
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-user-key-nf00"), ("yahoo", True, None)],
+    )
+    rig.hold("PRI_PLAN")
+    td.failures["NSE:PRI_PLAN"] = [PlanRestrictedError("NSE restricted")]
+    second = rig.run("slot")
+    assert second.outcome == "partial"
+    plan_row = market_row(session, "NSE:PRI_PLAN")
+    assert (plan_row.not_found_count, plan_row.last_attempt_for, plan_row.last_error_category) == (
+        0,
+        None,
+        "upstream",
+    )
+
+
+def test_demo_user_db_provider_config_is_ignored(rig: Rig, session: Session) -> None:
+    demo = User(id=uuid.uuid4(), email=DEMO_EMAIL)
+    session.add(demo)
+    session.flush()
+    acc = _account(session, demo.id)
+    inst = _instrument(session, demo.id, symbol="DEMO1", asset_class="us_equity", exchange="NASDAQ")
+    _txn(session, inst, "buy", "5", date(2026, 1, 5), account_id=acc)
+    session.commit()
+
+    _set_user_providers(session, demo.id, [("twelvedata", True, "should-never-be-used")])
+    td = FakeProvider("twelvedata")
+    td.series["NASDAQ:DEMO1"] = [pt(FRI, 100)]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["DEMO1"] = [pt(FRI, 100)]
+
+    result = sync_prices(
+        trigger="manual",
+        session_factory=lambda: nullcontext(session),
+        sources=rig.sources,
+        now=rig.clock,
+        requester_user_id=demo.id,
+    )
+    assert result.outcome == "ok"
+    assert td.calls == []
+    assert rig.yahoo.calls == [("DEMO1", None)]
+
+
+def test_demo_and_guest_co_owners_do_not_hide_sole_real_owner_credentials(
+    rig: Rig, session: Session
+) -> None:
+    demo = User(id=uuid.uuid4(), email=DEMO_EMAIL)
+    guest = User(id=uuid.uuid4(), is_guest=True)
+    session.add_all([demo, guest])
+    session.flush()
+    acc_demo = _account(session, demo.id)
+    acc_guest = _account(session, guest.id)
+
+    rig.hold("AAPL", usd=True)
+    for uid, acc in ((demo.id, acc_demo), (guest.id, acc_guest)):
+        inst = _instrument(session, uid, symbol="AAPL", asset_class="us_equity", exchange="NASDAQ")
+        _txn(session, inst, "buy", "5", date(2026, 1, 5), account_id=acc)
+    session.commit()
+
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "real-user-key-1111"), ("yahoo", False, None)],
+    )
+    td = FakeProvider("twelvedata")
+    td.series["NASDAQ:AAPL"] = [pt(FRI, 190)]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["AAPL"] = [pt(FRI, 190)]
+
+    # Background slot run has requester_user_id=None: demo & guest must NOT shadow sole real user.
+    first = rig.run("slot")
+    assert first.outcome == "ok"
+    assert td.calls == [("NASDAQ:AAPL", None)]
+    assert td.api_keys_seen == ["real-user-key-1111"]
+    assert rig.yahoo.calls == []
+    assert closes(session, "NASDAQ:AAPL") == [FRI]
+
+    # Once a second real user also holds AAPL, slot runs defer to .env instead of one tenant's key.
+    other_real = User(id=uuid.uuid4(), email="second-real@example.com")
+    session.add(other_real)
+    session.flush()
+    acc_other = _account(session, other_real.id)
+    inst_other = _instrument(
+        session, other_real.id, symbol="AAPL", asset_class="us_equity", exchange="NASDAQ"
+    )
+    _txn(session, inst_other, "buy", "2", date(2026, 1, 5), account_id=acc_other)
+    session.commit()
+
+    td.calls.clear()
+    td.api_keys_seen.clear()
+    td.series["NASDAQ:AAPL"] = [pt(FRI, 190), pt(NEXT_MON, 195)]
+    rig.yahoo.series["AAPL"] = [pt(FRI, 190), pt(NEXT_MON, 195)]
+    rig.yahoo.series["^NSEI"] = [pt(NEXT_MON, 24_100)]
+    rig.clock.now = _at(NEXT_TUE, 8)
+
+    second = rig.run("slot")
+    assert second.outcome == "ok"
+    assert td.calls == []
+    assert ("AAPL", FRI - timedelta(days=5)) in rig.yahoo.calls
+    assert closes(session, "NASDAQ:AAPL") == [FRI, NEXT_MON]
+
+
+@pytest.mark.parametrize("err_category", ["network", "tls"])
+def test_twelvedata_network_and_tls_errors_isolate_run_stops_and_fallback_to_yahoo(
+    rig: Rig, session: Session, err_category: Literal["network", "tls"]
+) -> None:
+    rig.hold("AAA", usd=True)
+    rig.hold("BBB", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-net-key-1234"), ("yahoo", True, None)],
+    )
+    td = FakeProvider("twelvedata")
+    td.failures["NASDAQ:AAA"] = [
+        TransientUpstreamError(f"simulated {err_category}", category=err_category)
+    ]
+    td.series["NASDAQ:BBB"] = [pt(FRI, 200)]
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["AAA"] = [pt(FRI, 100)]
+    rig.yahoo.series["BBB"] = [pt(FRI, 200)]
+
+    # Run 1: TD fails AAA with network/tls -> falls back to Yahoo for AAA, skips TD for BBB.
+    first = rig.run("slot")
+    assert first.outcome == "ok"
+    assert [c[0] for c in td.calls] == ["NASDAQ:AAA"]
+    assert sorted(c[0] for c in rig.yahoo.calls) == ["AAA", "BBB"]
+
+    # Run 2 (nudge): run_stops was scoped to Run 1 only, so TD is attempted again on next session.
+    td.calls.clear()
+    rig.yahoo.calls.clear()
+    rig.hold("CCC", usd=True)
+    td.series["NASDAQ:CCC"] = [pt(FRI, 300)]
+    second = rig.run("nudge")
+    assert second.outcome == "ok"
+    assert td.calls == [("NASDAQ:CCC", None)]
+    assert rig.yahoo.calls == []
+
+
+def test_needs_reentry_falls_back_to_yahoo_or_records_upstream_when_yahoo_disabled(
+    rig: Rig, session: Session
+) -> None:
+    rig.hold("REENTRY", usd=True)
+    session.add_all(
+        [
+            UserPriceProvider(
+                user_id=rig.user_id,
+                provider="twelvedata",
+                priority=0,
+                enabled=True,
+                api_key_encrypted="corrupt-fernet-token",
+            ),
+            UserPriceProvider(
+                user_id=rig.user_id,
+                provider="yahoo",
+                priority=1,
+                enabled=True,
+                api_key_encrypted=None,
+            ),
+        ]
+    )
+    session.commit()
+    td = FakeProvider("twelvedata")
+    rig.sources = replace(rig.sources, twelvedata=td)
+    rig.yahoo.series["REENTRY"] = [pt(FRI, 150)]
+
+    first = rig.run("slot")
+    assert first.outcome == "ok"
+    assert td.calls == []
+    assert rig.yahoo.calls == [("REENTRY", None)]
+
+    # Now disable Yahoo while TD still has corrupt token -> marks upstream without not_found.
+    rig.hold("ONLYTD", usd=True)
+    yahoo_row = session.scalar(
+        select(UserPriceProvider).where(
+            UserPriceProvider.user_id == rig.user_id,
+            UserPriceProvider.provider == "yahoo",
+        )
+    )
+    assert yahoo_row is not None
+    yahoo_row.enabled = False
+    session.commit()
+
+    second = rig.run("slot")
+    assert second.outcome == "partial"
+    assert second.error_categories == ["upstream"]
+    row = market_row(session, "NASDAQ:ONLYTD")
+    assert (row.last_error_category, row.not_found_count, row.upstream_dead) == (
+        "upstream",
+        0,
+        False,
+    )
+
+
+def test_yahoo_direct_route_skips_when_already_rate_limited(rig: Rig, session: Session) -> None:
+    inst_a = _instrument(session, rig.user_id, symbol="VOO", asset_class="us_etf", exchange="OTHER")
+    inst_b = _instrument(
+        session, rig.user_id, symbol="CSPX.L", asset_class="us_etf", exchange="OTHER"
+    )
+    _txn(session, inst_a, "buy", "1", date(2026, 1, 5), account_id=rig.account)
+    _txn(session, inst_b, "buy", "1", date(2026, 1, 5), account_id=rig.account)
+    session.commit()
+
+    # Tracked keys sort lexicographically: YAHOO:CSPX.L runs first and trips Yahoo 429;
+    # YAHOO:VOO then exits at the blocked guard in _yahoo() without calling Yahoo.
+    rig.yahoo.failures["CSPX.L"] = [RateLimited("HTTP 429")]
+    rig.yahoo.series["VOO"] = [pt(FRI, 400)]
+
+    result = rig.run("slot")
+
+    assert result.outcome == "partial"
+    assert result.error_categories == ["rate_limited"]
+    assert rig.yahoo.calls == [("CSPX.L", None)]
+    assert closes(session, "YAHOO:VOO") == []
+
+
+def test_equity_system_key_on_provider_instance_and_user_system_key_pref(
+    rig: Rig, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1) No DB user prefs and TWELVE_DATA_API_KEY env unset, but provider instance holds a key.
+    monkeypatch.setenv("PRICE_EQUITY_PROVIDERS", "twelvedata,yahoo")
+    get_settings.cache_clear()
+    try:
+        rig.hold("NVDA", usd=True)
+        td_with_ctor_key = FakeProvider("twelvedata", api_key="ctor-td-key-1111")
+        td_with_ctor_key.series["NASDAQ:NVDA"] = [pt(FRI, 140)]
+        rig.sources = replace(rig.sources, twelvedata=td_with_ctor_key)
+
+        res1 = rig.run("slot")
+        assert res1.outcome == "ok"
+        assert td_with_ctor_key.calls == [("NASDAQ:NVDA", None)]
+        assert td_with_ctor_key.api_keys_seen == ["ctor-td-key-1111"]
+
+        # 2) User DB preference enables twelvedata with no personal key -> uses system key.
+        rig.hold("AAPL", usd=True)
+        _set_user_providers(session, rig.user_id, [("twelvedata", True, None)])
+        td_with_ctor_key.calls.clear()
+        td_with_ctor_key.series["NASDAQ:AAPL"] = [pt(FRI, 210)]
+
+        res2 = rig.run("nudge")
+        assert res2.outcome == "ok"
+        assert td_with_ctor_key.calls == [("NASDAQ:AAPL", None)]
+
+        # 3) User DB preference enables twelvedata with no personal or system key -> upstream.
+        rig.hold("MSFT", usd=True)
+        td_without_key = FakeProvider("twelvedata", api_key=None)
+        rig.sources = replace(rig.sources, twelvedata=td_without_key)
+
+        res3 = rig.run("nudge")
+        assert res3.outcome == "partial"
+        assert res3.error_categories == ["upstream"]
+        assert td_without_key.calls == []
+        row = market_row(session, "NASDAQ:MSFT")
+        assert row.last_error_category == "upstream"
+        assert "not configured" in (row.last_error or "")
+    finally:
+        get_settings.cache_clear()
+
+
+def test_user_pref_twelvedata_missing_source_records_unconfigured_equity_error(
+    rig: Rig, session: Session
+) -> None:
+    rig.hold("NVDA", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "td-key-1234"), ("yahoo", False, None)],
+    )
+    rig.sources = replace(rig.sources, twelvedata=None)
+
+    result = rig.run("slot")
+
+    assert result.outcome == "partial"
+    assert result.error_categories == ["upstream"]
+    row = market_row(session, "NASDAQ:NVDA")
+    assert row.last_error_category == "upstream"
+    assert row.last_error == "No equity price provider is configured"
+
+
+def test_equity_stops_between_attempts_and_records_skip_category_after_not_found(
+    rig: Rig, session: Session
+) -> None:
+    # 1) Stop set during first attempt prevents second attempt in _equity().
+    stop = threading.Event()
+
+    class StoppingProvider(FakeProvider):
+        def fetch_history(
+            self,
+            symbol: str,
+            start: date | None = None,
+            *,
+            api_key: str | None = None,
+        ) -> FetchResult:
+            stop.set()
+            return super().fetch_history(symbol, start, api_key=api_key)
+
+    rig.yahoo = StoppingProvider("yahoo")
+    td = FakeProvider("twelvedata")
+    rig.sources = replace(rig.sources, yahoo=rig.yahoo, twelvedata=td)
+    rig.hold("NVDA", usd=True)
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("yahoo", True, None), ("twelvedata", True, "td-key-stop")],
+    )
+
+    stopped_res = rig.run("slot", stop=stop)
+
+    assert stopped_res.outcome == "stopped"
+    assert rig.yahoo.calls == [("NVDA", None)]
+    assert td.calls == []
+
+    # 2) Yahoo returns not_found and TD is auth-stopped -> records skip category without killing.
+    rig.yahoo = FakeProvider("yahoo")
+    rig.sources = replace(rig.sources, yahoo=rig.yahoo, twelvedata=td)
+    rig.hold("A1", usd=True)
+    rig.hold("A2", usd=True)
+    rig.yahoo.series["A1"] = [pt(FRI, 100)]
+    td.failures["NASDAQ:A1"] = [ProviderAuthError("invalid key")]
+    session.query(UserPriceProvider).filter(UserPriceProvider.user_id == rig.user_id).delete()
+    session.commit()
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("twelvedata", True, "bad-key"), ("yahoo", True, None)],
+    )
+    first = rig.run("slot")
+    assert first.outcome == "partial"
+
+    # Flip order to yahoo -> twelvedata while TD auth stop is active; A2 missing on Yahoo.
+    session.query(UserPriceProvider).filter(UserPriceProvider.user_id == rig.user_id).delete()
+    session.commit()
+    _set_user_providers(
+        session,
+        rig.user_id,
+        [("yahoo", True, None), ("twelvedata", True, "bad-key")],
+    )
+    second = rig.run("nudge")
+    assert second.outcome == "partial"
+    assert "upstream" in second.error_categories
+    a2_row = market_row(session, "NASDAQ:A2")
+    assert a2_row.last_error_category == "upstream"
+    assert a2_row.not_found_count == 0

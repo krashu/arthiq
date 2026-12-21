@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CategoryTrendBar, TrendTooltipRow } from "./category-trend-bar";
 import { renderWithProviders, screen, within } from "@/tests/helpers/test-utils";
 import { server } from "@/tests/mocks/server";
@@ -92,6 +92,15 @@ function stub(
 }
 
 describe("CategoryTrendBar", () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("requests 12 months with no tag and lists six parents then the fold and uncategorized", async () => {
     const parents = [
       ...Array.from({ length: 9 }, (_, k) => parent(k + 1, `Parent${k + 1}`, (k + 1) * 1000)),

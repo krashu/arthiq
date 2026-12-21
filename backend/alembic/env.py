@@ -50,6 +50,7 @@ an enum-value edit was captured; that still needs to be written by hand.
 
 from __future__ import annotations
 
+import logging
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -58,12 +59,23 @@ from sqlalchemy.engine import Engine, make_url
 
 from alembic import context
 from app.core.config import get_settings
+from app.core.log_config import _ROOT_HANDLER_NAME
 from app.models import Base  # noqa: F401 — populates Base.metadata via re-exports
 
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    root_logger = logging.getLogger()
+    if any(h.get_name() == _ROOT_HANDLER_NAME for h in root_logger.handlers):
+        # App or test logging is already wired; preserve root handlers, level,
+        # and existing stdlib loggers across Alembic's fileConfig() call.
+        saved_handlers = list(root_logger.handlers)
+        saved_level = root_logger.level
+        fileConfig(config.config_file_name, disable_existing_loggers=False)
+        root_logger.handlers[:] = saved_handlers
+        root_logger.setLevel(saved_level)
+    else:
+        fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

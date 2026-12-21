@@ -2,17 +2,12 @@
  * Thin typed fetch wrapper over the FastAPI JSON API.
  *
  * Schemas are hand-mirrored from the backend Pydantic models in
- * `backend/app/schemas/`. This file now exports ~70 types, well past the
- * "~15 schemas" threshold an earlier version of this comment set as the
- * trigger for adopting codegen, so treat `openapi-typescript` as overdue
- * rather than hypothetical.
+ * `backend/app/schemas/` and checked against FastAPI's `app.openapi()`
+ * for field presence and closed-union parity by
+ * `backend/tests/test_openapi_ts_drift.py`.
  *
- * Do NOT rely on tsc to catch drift. It only errors where a field is
- * structurally *used*; a backend field that changes MEANING, gains a
- * value, or is dropped from a response the UI merely passes through
- * compiles clean. That has already bitten this repo — a renderer summed
- * two of three disjoint holdings buckets and typechecked fine. Verify
- * against the backend schema, not against a green `tsc`.
+ * Do NOT rely on `tsc` alone to catch drift. Verify both structural types
+ * and field semantics against the backend schema and the drift test.
  */
 
 export type TransactionType = "spend" | "income" | "transfer";
@@ -2156,6 +2151,55 @@ export async function refreshPrices(): Promise<void> {
     );
   }
   throw err;
+}
+
+// --- Equity price providers (Multi-Provider Price Feeds) -----------------------
+// Mirrors PriceProviderStr + PriceProvider* schemas in backend/app/schemas/prices.py.
+
+export type PriceProvider = "yahoo" | "twelvedata";
+
+export type PriceProviderConfigRead = {
+  provider: PriceProvider;
+  priority: number;
+  enabled: boolean;
+  has_api_key: boolean;
+  api_key_hint: string | null;
+  has_system_key: boolean;
+  needs_reentry: boolean;
+};
+
+export type PriceProvidersRead = {
+  can_manage: boolean;
+  providers: PriceProviderConfigRead[];
+};
+
+export type PriceProviderUpdateItem = {
+  provider: PriceProvider;
+  enabled?: boolean;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+};
+
+export type PriceProvidersUpdate = {
+  providers: PriceProviderUpdateItem[];
+};
+
+export function getPriceProviders(
+  signal?: AbortSignal,
+): Promise<PriceProvidersRead> {
+  return request<PriceProvidersRead>(
+    "/prices/providers",
+    signal ? { signal } : undefined,
+  );
+}
+
+export function updatePriceProviders(
+  body: PriceProvidersUpdate,
+): Promise<PriceProvidersRead> {
+  return request<PriceProvidersRead>("/prices/providers", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
 }
 
 /** One drill row under a parent in the category trend (PRD §F8 view 6).

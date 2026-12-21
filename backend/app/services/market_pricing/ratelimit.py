@@ -28,6 +28,8 @@ def default_host_policies() -> dict[str, HostPolicy]:
         "yahoo": HostPolicy(min_interval_s=2.5, jitter_s=1.5),
         # One request a day in normal operation; the gap only guards retries.
         "amfi": HostPolicy(min_interval_s=30.0, jitter_s=0.0),
+        # Twelve Data Basic tier allows 8 credits/minute -> ~1 request every 8s.
+        "twelvedata": HostPolicy(min_interval_s=8.0, jitter_s=0.5),
     }
 
 

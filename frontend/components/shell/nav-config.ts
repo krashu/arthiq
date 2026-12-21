@@ -21,6 +21,7 @@ import {
   IconGrid,
   IconHash,
   IconList,
+  IconRefresh,
   IconRules,
   IconShield,
   IconStack,
@@ -96,6 +97,11 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/settings/rules",
         label: "Rules",
         icon: IconRules,
+      },
+      {
+        href: "/settings/prices",
+        label: "Price feeds",
+        icon: IconRefresh,
       },
       {
         href: "/settings/drive",

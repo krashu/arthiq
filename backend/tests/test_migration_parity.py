@@ -871,3 +871,25 @@ def test_merchant_dictionary_matches_migration_seed() -> None:
         assert zero_hit_rows == expected_map
     finally:
         eng.dispose()
+
+
+def test_alembic_env_preserves_existing_loggers_and_root_handlers() -> None:
+    """Running ``alembic/env.py`` with ``alembic.ini`` must not disable pre-existing loggers
+    (e.g. ``uvicorn.access``) or strip ``fin_tracker_root`` from the root logger."""
+    import logging
+
+    from app.core.log_config import _ROOT_HANDLER_NAME, configure_logging
+
+    configure_logging()
+    uvicorn_access = logging.getLogger("uvicorn.access")
+    assert uvicorn_access.disabled is False
+
+    eng = _migration_engine()
+    try:
+        with eng.begin() as conn:
+            command.upgrade(_alembic_cfg(conn), "head")
+    finally:
+        eng.dispose()
+
+    assert uvicorn_access.disabled is False
+    assert any(h.get_name() == _ROOT_HANDLER_NAME for h in logging.getLogger().handlers)

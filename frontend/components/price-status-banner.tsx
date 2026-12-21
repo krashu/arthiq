@@ -35,6 +35,10 @@ function categoryLine(category: PriceErrorCategory, status: PriceStatus): string
         .map((i) => i.symbol);
       return symbols.length > 0 ? `No price was found for ${symbols.join(", ")}.` : null;
     }
+    default: {
+      const exhaustive: never = category;
+      return exhaustive;
+    }
   }
 }
 

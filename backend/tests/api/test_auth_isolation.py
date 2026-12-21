@@ -44,6 +44,7 @@ from app.models import (
     RealisedLot,
     Transaction,
     User,
+    UserPriceProvider,
 )
 from app.parsers.backup_csv import ACCOUNTS_CSV, TRANSACTIONS_CSV
 from app.services import guest_service
@@ -1326,3 +1327,74 @@ def test_allocation_targets_tenant_isolation(unauth_client: TestClient, session:
     with pytest.raises(IntegrityError):
         session.flush()
     session.rollback()
+
+
+def test_price_providers_are_isolated_per_user(unauth_client: TestClient, session: Session) -> None:
+    """ADR-0003: Per-user price provider configurations and API keys never leak across tenants."""
+    _register(unauth_client, "prov-iso-a@example.com")
+    secret_a = "user-a-td-secret-4321"
+    put_a = unauth_client.put(
+        "/api/v1/prices/providers",
+        json={
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": secret_a},
+                {"provider": "yahoo", "enabled": True},
+            ]
+        },
+    )
+    assert put_a.status_code == 200, put_a.text
+    assert put_a.json()["providers"][0]["api_key_hint"] == "****4321"
+
+    # Switch to User B: B sees defaults, zero hints or secrets from A.
+    unauth_client.cookies.clear()
+    _register(unauth_client, "prov-iso-b@example.com")
+    get_b = unauth_client.get("/api/v1/prices/providers")
+    assert get_b.status_code == 200
+    assert secret_a not in get_b.text
+    assert "4321" not in get_b.text
+    assert [(p["provider"], p["enabled"], p["has_api_key"]) for p in get_b.json()["providers"]] == [
+        ("yahoo", True, False),
+        ("twelvedata", False, False),
+    ]
+
+    # User B updates their own config; User A's config and encrypted key stay intact.
+    secret_b = "user-b-td-secret-9876"
+    put_b = unauth_client.put(
+        "/api/v1/prices/providers",
+        json={
+            "providers": [
+                {"provider": "twelvedata", "enabled": True, "api_key": secret_b},
+                {"provider": "yahoo", "enabled": False},
+            ]
+        },
+    )
+    assert put_b.status_code == 200, put_b.text
+    assert put_b.json()["providers"][0]["api_key_hint"] == "****9876"
+
+    a_user = session.scalars(select(User).where(User.email == "prov-iso-a@example.com")).one()
+    b_user = session.scalars(select(User).where(User.email == "prov-iso-b@example.com")).one()
+    a_rows = list(
+        session.scalars(
+            select(UserPriceProvider)
+            .where(UserPriceProvider.user_id == a_user.id)
+            .order_by(UserPriceProvider.priority)
+        )
+    )
+    b_rows = list(
+        session.scalars(
+            select(UserPriceProvider)
+            .where(UserPriceProvider.user_id == b_user.id)
+            .order_by(UserPriceProvider.priority)
+        )
+    )
+    assert [(r.provider, r.enabled) for r in a_rows] == [("twelvedata", True), ("yahoo", True)]
+    assert [(r.provider, r.enabled) for r in b_rows] == [("twelvedata", True), ("yahoo", False)]
+    assert a_rows[0].api_key_encrypted != b_rows[0].api_key_encrypted
+
+    unauth_client.cookies.clear()
+    _act_as(unauth_client, a_user.id)
+    get_a = unauth_client.get("/api/v1/prices/providers")
+    assert get_a.status_code == 200
+    assert get_a.json()["providers"][0]["api_key_hint"] == "****4321"
+    assert secret_b not in get_a.text
+    assert "9876" not in get_a.text
