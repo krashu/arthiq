@@ -146,9 +146,12 @@ day.
 21. Feed payloads parse in `app/parsers/`. The Yahoo parser drops a bar whose session has not closed,
     and drops the bars of today and later when the payload has no trading period. The Twelve Data
     provider requests `/time_series?interval=1day&adjust=none&outputsize=5000&order=ASC`
-    (unadjusted closes) and drops unclosed session bars via `latest_closed_day`. Note: live Twelve
-    Data pagination when `start_date` is omitted on a ticker with >5,000 trading days has not been
-    tested against the live API. The AMFI index withholds an ISIN that NAVAll lists under two
+    (unadjusted closes) and drops unclosed session bars via `latest_closed_day`. Live
+    verification confirmed that omitting `start_date` with `outputsize=5000&order=ASC` on a
+    >20-year ticker (`NASDAQ:AAPL`) returns the most recent 5,000 closed bars sorted ascending,
+    incremental ranges after the latest close map to an empty series, US dot share classes
+    (`NYSE:BRK.B`) resolve natively, and Basic/free keys return plan-restricted errors on
+    `NSE:`/`BSE:`. The AMFI index withholds an ISIN that NAVAll lists under two
     scheme codes. The sync then keeps an error on the key and does not count it as not found. When
     mfapi does not find a fund that NAVAll lists, the NAVAll row is the close. — *Enforced by*:
     parser, service · *Locked by*:

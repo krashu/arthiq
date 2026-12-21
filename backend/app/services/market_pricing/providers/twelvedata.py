@@ -6,10 +6,12 @@
 Payloads parse in :mod:`app.parsers.twelvedata`, which drops unclosed session bars using
 ``latest_closed_day`` computed from :mod:`app.services.market_pricing.sessions`.
 
-Note: Live Twelve Data pagination for >5,000 trading days (~20 years) when ``start_date`` is
-omitted with ``outputsize=5000&order=ASC`` has not been verified against the upstream API; it is
-assumed either 5,000 bars suffice for incremental/recent backfills or older history requires a
-live check before changing pagination.
+Note: Live verification on ``NASDAQ:AAPL`` (>5,000 trading days) confirmed that
+``outputsize=5000&order=ASC`` with ``start_date`` omitted returns the most recent 5,000
+closed trading days (~20 years) sorted ascending with unadjusted closes (``adjust=none``);
+older history is truncated rather than paginated. Incremental requests whose ``start_date``
+is after the latest closed bar return HTTP 400 ``"No data is available..."``, which
+:mod:`app.parsers.twelvedata` converts into an empty series.
 """
 
 from __future__ import annotations
@@ -89,8 +91,7 @@ class TwelveDataProvider:
             "symbol": td_symbol.symbol,
             "interval": "1day",
             "adjust": "none",
-            # Unverified against live Twelve Data when a ticker has >5,000 trading days and
-            # start_date is omitted (whether API returns oldest or newest 5,000 bars).
+            # Returns the most recent 5,000 trading days (~20y) sorted ascending.
             "outputsize": 5000,
             "order": "ASC",
         }
