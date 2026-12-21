@@ -19,7 +19,7 @@ Pinning policy comes from [PRD.md § Maintenance posture](../PRD.md):
 ### Prerequisites
 
 - **Python 3.14** + **uv**
-- **Node 26** (pinned in [`.nvmrc`](../.nvmrc) → `26.14.0`) + **pnpm 11** (`11.29.0`, pinned in `frontend/package.json` `packageManager`)
+- **Node 26** (pinned in [`.nvmrc`](../.nvmrc) → `26.15.1`) + **pnpm 11** (`11.29.1`, pinned in `frontend/package.json` `packageManager`)
 - *(Optional)* **make**
 
 ### Install the toolchain (Windows / winget)
@@ -32,7 +32,7 @@ winget install astral-sh.uv
 winget install OpenJS.NodeJS.LTS
 
 # pnpm (Corepack was unbundled in Node 25+)
-npm install -g pnpm@11.29.0
+npm install -g pnpm@11.29.1
 
 # make (optional)
 winget install ezwinports.make
@@ -47,7 +47,7 @@ Restart the shell (or `winget`-installed tools may not be on `PATH` yet) and ver
 > with `.nvmrc` run `fnm use --install-if-missing`.
 
 **Other platforms:** uv → `pip install uv` or [astral.sh/uv](https://docs.astral.sh/uv/);
-Node 26 → [fnm](https://github.com/Schniz/fnm) / nvm honoring `.nvmrc`; pnpm → `npm install -g pnpm@11.29.0`;
+Node 26 → [fnm](https://github.com/Schniz/fnm) / nvm honoring `.nvmrc`; pnpm → `npm install -g pnpm@11.29.1`;
 make → native on Linux/macOS (`brew install make` if needed).
 
 ### Backend (one terminal)
@@ -100,10 +100,10 @@ window (`Ctrl+Shift+P` → "Developer: Reload Window").
 
 ### Frontend (second terminal)
 
-Install `pnpm` matching `packageManager` in `frontend/package.json` (`11.29.0` — pnpm automatically switches to the `packageManager` version when `managePackageManagerVersions` is active):
+Install `pnpm` matching `packageManager` in `frontend/package.json` (`11.29.1` — pnpm automatically switches to the `packageManager` version when `managePackageManagerVersions` is active):
 
 ```bash
-npm install -g pnpm@11.29.0   # matches packageManager in frontend/package.json
+npm install -g pnpm@11.29.1   # matches packageManager in frontend/package.json
 cd frontend
 pnpm install
 pnpm dev                      # http://localhost:3000

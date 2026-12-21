@@ -1,9 +1,9 @@
-# arthiq frontend — Next.js 16 (App Router), Node 26 (build 26.14.0, run 26.x),
-# pnpm (11.29.0, resolved from package.json's `packageManager`).
+# arthiq frontend — Next.js 16 (App Router), Node 26 (build 26.15.1, run 26.x),
+# pnpm (11.29.1, resolved from package.json's `packageManager`).
 #
-# The Node major matches the rest of the repo — .nvmrc (26.13.0),
-# .github/workflows/ci.yml (node-version-file: .nvmrc), PRD §Production-grade essentials
-# and §Maintenance posture, and frontend/package.json's "@types/node": "26.2.0".
+# The Node major matches the rest of the repo — .nvmrc (26.15.1),
+# .github/workflows/test-frontend.yml (node-version-file: .nvmrc), PRD §Production-grade essentials
+# and §Maintenance posture, and frontend/package.json's "@types/node": "26.6.12".
 # That alignment is the point: @types/node is the drift vector, so server-rendered
 # code is typechecked against the same API surface the deployed artefact executes.
 # Keep all four in step on the next bump: the `base` FROM, the
@@ -11,7 +11,7 @@
 #
 # The Debian codename is part of the contract, not incidental. Distroless no longer
 # publishes nodejs*-debian12, so `run` is nodejs26-debian13 (trixie) and `base` is
-# node:26.7.0-trixie-slim so the two still share a libc by construction — see the
+# node:26.15.1-trixie-slim so the two still share a libc by construction — see the
 # `run` stage note, which is what that invariant protects.
 #
 # Corepack is bundled in Node 24 and is NOT bundled from Node 25 on (the TSC voted to
@@ -36,9 +36,9 @@
 # on ANY network. Additionally, any *.crt dropped into ./certs/ (gitignored) is added
 # to the store, so the build also works behind a corporate TLS-inspection proxy
 # (e.g. Zscaler) whose root CA isn't publicly trusted. Empty certs/ = plain build.
-FROM node:26.14.0-trixie-slim AS base
+FROM node:26.15.1-trixie-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
-RUN npm install -g pnpm@11.29.0
+RUN npm install -g pnpm@11.29.1
 COPY certs/ /tmp/corp-certs/
 RUN set -eux; \
     apt-get update; \
