@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR)
 
-This directory holds the architectural decisions worth writing down for fin-tracker. Each ADR captures one decision with its problem, the choice, the trade-offs, and the alternatives that were considered and rejected.
+This directory holds the architectural decisions worth writing down for Arthiq (formerly fin-tracker). Each ADR captures one decision with its problem, the choice, the trade-offs, and the alternatives that were considered and rejected.
 
 ## Purpose
 

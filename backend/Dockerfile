@@ -1,4 +1,4 @@
-# fin-tracker backend — FastAPI + uv, Python 3.14.
+# arthiq backend — FastAPI + uv, Python 3.14.
 #
 # Multi-stage on purpose: uv builds the venv in the `builder` stage, then the lean `run`
 # stage copies ONLY /app (venv + source) onto the plain official Python image. That drops

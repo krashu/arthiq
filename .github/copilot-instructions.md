@@ -1,4 +1,4 @@
-# Copilot instructions — fin-tracker
+# Copilot instructions — arthiq
 
 Repository conventions and invariants are specified in the tracked `AGENTS.md` files:
 - [Root AGENTS.md](../AGENTS.md): Universal domain invariants (money, tenancy, clock), orientation, commands, and boundaries.

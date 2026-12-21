@@ -95,7 +95,7 @@ export function RulesManager() {
 
   // The seed dictionary (ADR-0011 Phase A5) puts ~95 unconfirmed entries in this
   // list for a brand-new user, which buried their genuinely-learned merchants
-  // alphabetically and contradicted the page description ("what fin-tracker has
+  // alphabetically and contradicted the page description ("what Arthiq has
   // learned from your imports"). They stay reachable — a user can still pin or
   // forget one — but behind a disclosure, and out of the header count so it
   // agrees with the dashboard's rules_count (which excludes them too).
@@ -130,14 +130,14 @@ export function RulesManager() {
         ) : rules.length === 0 ? (
           <Row tone="muted">
             No rules yet — confirm categories and tags on imported transactions
-            and fin-tracker remembers them here, or add one with “New rule”.
+            and Arthiq remembers them here, or add one with “New rule”.
           </Row>
         ) : (
           <>
             {learned.length === 0 ? (
               <Row tone="muted">
                 Nothing learned yet — confirm categories and tags on imported
-                transactions and fin-tracker remembers them here, or add one with
+                transactions and Arthiq remembers them here, or add one with
                 “New rule”.
               </Row>
             ) : (
@@ -674,7 +674,7 @@ function ForgetConfirm({
             Forget {dialog.merchant} → {target}?
           </DialogTitle>
           <DialogDescription>
-            fin-tracker stops suggesting this for {dialog.merchant}. Your
+            Arthiq stops suggesting this for {dialog.merchant}. Your
             transactions keep their{" "}
             {dialog.kind === "category" ? "category" : "tags"} — it re-learns
             the next time you confirm this merchant.

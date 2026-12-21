@@ -136,8 +136,8 @@ export default function LoginPage() {
       title={isDemoOnly ? "Explore the Demo" : "Sign in"}
       subtitle={
         isDemoOnly
-          ? "Experience fin·tracker with preloaded accounts, spending, and investments."
-          : "Welcome back to your finance tracker."
+          ? "Experience Arthiq with preloaded accounts, spending, and investments."
+          : "Welcome back to Arthiq."
       }
       footer={
         registrationEnabled ? (

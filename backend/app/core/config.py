@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str = Field(
-        default="sqlite:///./data/fin-tracker.db",
+        default="sqlite:///./data/arthiq.db",
         validation_alias="DATABASE_URL",
         description=(
             "SQLAlchemy URL. SQLite for v1 (single-user, local-first); swap to "
@@ -538,7 +538,7 @@ class Settings(BaseSettings):
         """Rewrite a relative sqlite ``database_url`` to an absolute one, anchored
         at ``REPO_ROOT`` rather than the process's current working directory.
 
-        The default — ``sqlite:///./data/fin-tracker.db`` — resolves under the
+        The default — ``sqlite:///./data/arthiq.db`` — resolves under the
         repo root's gitignored ``data/`` directory. Without an absolute anchor,
         launching the app or CLI from different working directories (e.g.
         ``cd backend`` vs repo root vs IDE runners) causes SQLite to silently
@@ -571,10 +571,10 @@ class Settings(BaseSettings):
                 self.database_url = new_url.render_as_string(hide_password=False)
                 return self
             return self
-        # On Windows, a path like '/data/fin-tracker.db' has no drive letter so
+        # On Windows, a path like '/data/arthiq.db' has no drive letter so
         # is_absolute() is False, but Path(url.database) has root '\\' which would
         # re-anchor to the root of the current drive (C:\data\...). Strip leading
-        # slashes so it anchors relative to REPO_ROOT (fin-tracker/data/...).
+        # slashes so it anchors relative to REPO_ROOT (arthiq/data/...).
         clean_rel = Path(url.database.lstrip("/\\"))
         if Path("/") == REPO_ROOT and not Path("/data").is_dir():
             # In container deployment (e.g. FastAPI Cloud) without a mounted /data volume,

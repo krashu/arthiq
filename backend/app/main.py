@@ -290,7 +290,15 @@ async def _secret_safe_validation_handler(
     return JSONResponse({"detail": jsonable_encoder(detail)}, status_code=422)
 
 
-app = FastAPI(title="fin-tracker", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Arthiq",
+    description=(
+        "Privacy-first personal money management and global investment tracking API "
+        "(with planned Munim zero-PII AI copilot)."
+    ),
+    version="0.1.0",
+    lifespan=lifespan,
+)
 # Middleware add-order is LIFO — the last add is outermost. Desired stack
 # (outer→inner): security-headers → CORS → logging → CSRF → app, so CORS handles
 # preflight + always stamps headers, the CSRF 403 still gets CORS headers on the way

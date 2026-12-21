@@ -14,7 +14,7 @@ user-invoked ones (`disable-model-invocation: true`) run only when typed as `/<n
 | `handoff` | user | `productivity/handoff` | Writes to the git-ignored `.scratch/` |
 | `retro` | user | `engineering/retro` | Names this repo's guardrails and the root/area AGENTS.md split |
 | `writing-for-agents` (+ `SKILL-MECHANICS.md`) | model | `productivity/writing-for-agents` | none |
-| `fastapi` (+ `references/`) | model | FastAPI 0.162.5's own `fastapi/.agents/skills/fastapi` | A "fin-tracker overrides" block at the top of `SKILL.md` |
+| `fastapi` (+ `references/`) | model | FastAPI 0.162.5's own `fastapi/.agents/skills/fastapi` | An "arthiq overrides" block at the top of `SKILL.md` |
 
 Every skill also dropped upstream's `agents/openai.yaml` (Codex-only) and its issue-tracker setup.
 

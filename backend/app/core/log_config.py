@@ -37,7 +37,7 @@ from app.core.pii_patterns import AADHAAR_RE, CARD_RE, PAN_RE
 # Name tag on the root handler we own, so configure_logging() can replace just
 # our handler on repeat calls without disturbing handlers installed by others
 # (e.g. pytest's log-capture handler).
-_ROOT_HANDLER_NAME = "fin_tracker_root"
+_ROOT_HANDLER_NAME = "arthiq_root"
 
 # Field names whose values are masked verbatim. Matching is case-insensitive
 # on the key. Per PRD §Production-grade essentials, the masked value is flat

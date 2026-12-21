@@ -240,7 +240,7 @@ if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") {
   const loopback = new Set(["localhost", "127.0.0.1"]);
   if (loopback.has(pageHost) && loopback.has(apiHost) && pageHost !== apiHost) {
     console.warn(
-      `[fin-tracker] Frontend host (${pageHost}) and API host (${apiHost}) differ ` +
+      `[arthiq] Frontend host (${pageHost}) and API host (${apiHost}) differ ` +
         `on the localhost/127.0.0.1 axis — SameSite=Lax auth cookies won't ride ` +
         `requests, so you'll see constant 401s. Point NEXT_PUBLIC_API_BASE_URL at ` +
         `http://${pageHost}:8000/api/v1.`,
@@ -1239,7 +1239,7 @@ export async function downloadBackup(): Promise<{
   const match = disposition.match(/filename="?([^"]+)"?/);
   return {
     blob: await res.blob(),
-    filename: match?.[1] ?? "fin-tracker-backup.zip",
+    filename: match?.[1] ?? "arthiq-backup.zip",
   };
 }
 

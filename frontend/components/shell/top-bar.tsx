@@ -240,9 +240,7 @@ export function TopBar() {
       <div className="flex shrink-0 items-center gap-2 pl-2 pr-2 md:w-[200px] md:gap-2.5 md:pl-6 md:pr-7">
         <LogoMark />
         <span className="whitespace-nowrap text-[14px] font-semibold tracking-[-0.012em] text-foreground">
-          fin
-          <span className="font-normal text-muted-foreground">·</span>
-          tracker
+          Arthiq
         </span>
       </div>
 

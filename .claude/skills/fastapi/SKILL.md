@@ -5,7 +5,7 @@ description: FastAPI best practices and conventions. Use when working with FastA
 
 # FastAPI
 
-> **fin-tracker overrides** (this block is local; keep it when re-copying the skill). Where this skill and
+> **arthiq overrides** (this block is local; keep it when re-copying the skill). Where this skill and
 > the repo's `AGENTS.md` files disagree, AGENTS.md wins:
 > - Money is integer paise (`int`, `BigInteger`), never `float` — ignore the `price: float` examples.
 > - Persistence is SQLAlchemy 2.0 + Alembic; don't introduce SQLModel.

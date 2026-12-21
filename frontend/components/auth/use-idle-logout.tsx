@@ -28,10 +28,10 @@ export const IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 min, matching SESSION_IDLE_
 const CHECK_INTERVAL_MS = 15_000;
 const WRITE_THROTTLE_MS = 5_000;
 
-const ACTIVITY_KEY = "fin-tracker:last-activity";
+const ACTIVITY_KEY = "arthiq:last-activity";
 /** Set just before an idle logout; the login page reads+clears it to show the
  * "signed out due to inactivity" notice instead of a bare, bug-looking redirect. */
-export const IDLE_LOGOUT_FLAG = "fin-tracker:idle-logout";
+export const IDLE_LOGOUT_FLAG = "arthiq:idle-logout";
 
 // Passive, high-frequency signals of a present user. `scroll`/`wheel` cover
 // reading without moving the pointer; `touchstart` covers mobile.

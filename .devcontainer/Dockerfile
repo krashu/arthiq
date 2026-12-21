@@ -57,7 +57,7 @@ RUN npm install -g "pnpm@$(node -p "require('/tmp/package.json').packageManager.
 # path, ownership included. Without this they come up root-owned and `uv sync` /
 # `pnpm install` fail with EACCES.
 RUN useradd -m -u 1000 -s /bin/bash dev \
-    && mkdir -p /workspaces/fintracker/backend/.venv /workspaces/fintracker/frontend/node_modules \
+    && mkdir -p /workspaces/arthiq/backend/.venv /workspaces/arthiq/frontend/node_modules \
     && chown -R dev:dev /workspaces
 # node_modules is on a named volume, a different filesystem from $HOME. pnpm then puts
 # its store beside the project (.pnpm-store/ in the repo, untracked, thousands of files).
@@ -68,4 +68,4 @@ ENV pnpm_config_store_dir=/home/dev/.local/share/pnpm/store
 # __pycache__ dirs, so every Python process recompiled it (~1.4s each, per xdist worker).
 RUN python -m compileall -q /usr/local/lib/python3.14
 USER dev
-WORKDIR /workspaces/fintracker
+WORKDIR /workspaces/arthiq

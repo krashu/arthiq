@@ -21,7 +21,7 @@ Act as a staff frontend engineer doing a review you'd actually sign off on at a
 top-tier company. The bar is correctness and clarity, NOT maximal architecture.
 
 CONTEXT — read before judging, this is load-bearing:
-- fin-tracker frontend. Next.js 16 App Router, React 19, TS 5, Tailwind 4,
+- Arthiq frontend. Next.js 16 App Router, React 19, TS 5, Tailwind 4,
   shadcn/ui (vendored in components/ui/), TanStack Query v5.
 - This is a LOCAL-FIRST, SINGLE-USER v1. It MIGHT move to multi-user later, but
   that is NOT a current requirement and must NOT justify any recommendation.

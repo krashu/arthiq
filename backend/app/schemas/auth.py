@@ -3,7 +3,7 @@
 Email validation is intentionally light (non-empty, single ``@``, no spaces)
 rather than pulling in ``email-validator`` for pydantic's ``EmailStr`` — a full
 RFC validator is more dependency + false-rejection surface than a personal
-tracker's signup needs. The service lower-cases/strips before storage.
+finance app's signup needs. The service lower-cases/strips before storage.
 
 Tokens are **not** in any response body — they're set as httpOnly cookies by
 the router, never handed to JS.

@@ -76,7 +76,7 @@ def test_hkdf_uses_expected_domain_separation() -> None:
             algorithm=hashes.SHA256(),
             length=32,
             salt=None,
-            info=b"fin-tracker:price-credentials:v1",
+            info=b"arthiq:price-credentials:v1",
         ).derive(secret.encode("utf-8"))
     )
     assert Fernet(expected_key).decrypt(token.encode("ascii")) == b"hello-world"

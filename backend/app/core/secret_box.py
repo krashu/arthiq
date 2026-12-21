@@ -7,7 +7,7 @@ Key resolution:
   eagerly in :class:`app.core.config.Settings`).
 * When ``PRICE_CREDENTIALS_KEY`` is unset, a Fernet key is derived from
   ``Settings.jwt_secret`` via HKDF-SHA256 with explicit domain separation
-  (``info=b"fin-tracker:price-credentials:v1"``), and a warning is logged
+  (``info=b"arthiq:price-credentials:v1"``), and a warning is logged
   noting that rotating ``JWT_SECRET`` without ``PRICE_CREDENTIALS_KEY`` makes
   stored keys unreadable.
 
@@ -30,7 +30,7 @@ from app.core.log_config import get_logger
 
 logger = get_logger(__name__)
 
-_HKDF_INFO = b"fin-tracker:price-credentials:v1"
+_HKDF_INFO = b"arthiq:price-credentials:v1"
 _WARN_LOCK = threading.Lock()
 _WARNED_FALLBACK_DIGESTS: set[tuple[bytes, bool]] = set()
 

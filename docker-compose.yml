@@ -1,4 +1,4 @@
-# fin-tracker — local self-host stack (the PRD §Users&access "self-host" path).
+# arthiq — local self-host stack (the PRD §Users&access "self-host" path).
 #
 # This base file is the PROXY-LESS, direct two-port deployment: the browser loads
 # the frontend on :3000 and calls the API directly on :8000. Migrations self-apply
@@ -15,7 +15,7 @@
 services:
   backend:
     build: ./backend
-    image: fin-tracker-backend:latest
+    image: arthiq-backend:latest
     ports:
       - "8000:8000"
     volumes:
@@ -27,12 +27,12 @@ services:
       # host, make ./data writable by that uid ONCE before `make up`, else the SQLite open
       # + boot migrations fail:
       #     mkdir -p data && sudo chown -R 10001:10001 data
-      # (-R so an existing root-owned fin-tracker.db from the pre-non-root image is fixed too.)
+      # (-R so an existing root-owned arthiq.db from the pre-non-root image is fixed too.)
       - ./data:/data
     environment:
       # From .env if set (e.g. to point at Postgres); otherwise the mounted /data
-      # volume. Four slashes = absolute path /data/fin-tracker.db.
-      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/fin-tracker.db}
+      # volume. Four slashes = absolute path /data/arthiq.db.
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/arthiq.db}
       # Self-host stacks hold REAL data — a fresh ./data volume must come up with the
       # single user row and nothing else. The dev overlay (docker-compose.override.yml)
       # flips this back on for `make dev`.
@@ -64,7 +64,7 @@ services:
         NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
     # Distinct tag so the dev/proxy overlays (which rebuild with different targets /
     # build args) never silently reuse this image.
-    image: fin-tracker-frontend:run
+    image: arthiq-frontend:run
     ports:
       - "3000:3000"
     depends_on:

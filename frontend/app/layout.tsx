@@ -24,8 +24,8 @@ const jbMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Fin Tracker",
-  description: "Personal finance tracker",
+  title: "Arthiq",
+  description: "Privacy-first personal money management & investments",
 };
 
 // Inline script executed synchronously before first paint to prevent theme flash (FOUC)

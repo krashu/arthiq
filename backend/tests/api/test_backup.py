@@ -69,7 +69,7 @@ def test_download_backup_streams_a_zip(client: TestClient, seeded_spend: None) -
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert "attachment" in response.headers["content-disposition"]
-    assert "fin-tracker-backup-" in response.headers["content-disposition"]
+    assert "arthiq-backup-" in response.headers["content-disposition"]
 
     parsed = parse_backup_zip(response.content)
     assert len(parsed.accounts) == 1

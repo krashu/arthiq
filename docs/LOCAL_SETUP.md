@@ -1,6 +1,6 @@
 # Local setup & dependency updates
 
-Developer-facing playbook for running fin-tracker from source (no Docker) and for
+Developer-facing playbook for running Arthiq from source (no Docker) and for
 updating its dependencies safely. If you just want to *run* the app, use the Docker
 path in the [README](../README.md#deploy-with-docker) instead — this doc is for working
 on the code and keeping deps current.
@@ -84,7 +84,7 @@ plain local dev. `uv run main.py` reads `API_HOST` / `API_PORT` / `API_RELOAD`;
 | -------------- | --------------------------------- | --------------------------------------------- |
 | `API_PORT`     | `8000`                            | Backend API port — the frontend calls it here |
 | `API_RELOAD`   | `false`                           | Set `true` for local hot-reload               |
-| `DATABASE_URL` | `sqlite:///./data/fin-tracker.db` | SQLAlchemy URL (Postgres in v1.5+)            |
+| `DATABASE_URL` | `sqlite:///./data/arthiq.db` | SQLAlchemy URL (Postgres in v1.5+)            |
 | `V1_USER_ID`   | seeded UUID                       | Must match the Alembic-seeded `users` row     |
 
 ### VS Code interpreter

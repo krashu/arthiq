@@ -32,7 +32,7 @@ services:
       target: dev
     # Distinct tag so this dev image never reuses the base `:run` (pruned) image —
     # compose won't rebuild on a changed target alone.
-    image: fin-tracker-frontend:dev
+    image: arthiq-frontend:dev
     # Bind source for HMR; the anonymous /app/node_modules is seeded from the `dev`
     # stage's populated modules, so `pnpm dev` starts without a manual install.
     volumes:

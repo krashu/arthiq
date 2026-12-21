@@ -1,4 +1,4 @@
-# AGENTS.md — fin-tracker backend
+# AGENTS.md — arthiq backend
 
 Conventions for `backend/`. Universal invariants and root boundaries apply.
 

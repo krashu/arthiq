@@ -81,20 +81,21 @@ def test_registration_closed_by_default(monkeypatch: pytest.MonkeyPatch) -> None
     assert s.registration_enabled is False
 
 
-def test_anchor_relative_sqlite_path_default() -> None:
+def test_anchor_relative_sqlite_path_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     s = Settings(_env_file=None, cors_allowed_origins=_VALID_CORS)
     url = make_url(s.database_url)
-    assert url.database == str((REPO_ROOT / "data" / "fin-tracker.db").resolve())
+    assert url.database == str((REPO_ROOT / "data" / "arthiq.db").resolve())
 
 
 def test_anchor_relative_sqlite_path_slash_prefixed() -> None:
     s = Settings(
         _env_file=None,
-        database_url="sqlite:////data/fin-tracker.db",
+        database_url="sqlite:////data/arthiq.db",
         cors_allowed_origins=_VALID_CORS,
     )
     url = make_url(s.database_url)
-    assert url.database == str((REPO_ROOT / "data" / "fin-tracker.db").resolve())
+    assert url.database == str((REPO_ROOT / "data" / "arthiq.db").resolve())
 
 
 def test_anchor_relative_sqlite_path_in_docker_container(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,11 +104,11 @@ def test_anchor_relative_sqlite_path_in_docker_container(monkeypatch: pytest.Mon
     monkeypatch.setattr("app.core.config.REPO_ROOT", Path("/"))
     s = Settings(
         _env_file=None,
-        database_url="sqlite:////data/fin-tracker.db",
+        database_url="sqlite:////data/arthiq.db",
         cors_allowed_origins=_VALID_CORS,
     )
     url = make_url(s.database_url)
-    assert url.database == "/data/fin-tracker.db"
+    assert url.database == "/data/arthiq.db"
 
 
 def test_anchor_relative_sqlite_path_in_container_without_data_volume(
@@ -117,7 +118,7 @@ def test_anchor_relative_sqlite_path_in_container_without_data_volume(
     monkeypatch.setattr(Path, "is_dir", lambda self: False)
     s = Settings(
         _env_file=None,
-        database_url="sqlite:///./data/fin-tracker.db",
+        database_url="sqlite:///./data/arthiq.db",
         cors_allowed_origins=_VALID_CORS,
     )
     url = make_url(s.database_url)
@@ -130,7 +131,7 @@ def test_anchor_relative_sqlite_path_preserves_memory_and_postgres() -> None:
     )
     assert s_mem.database_url == "sqlite:///:memory:"
 
-    pg_url = "postgresql+psycopg://user:pass@localhost:5432/fintracker"
+    pg_url = "postgresql+psycopg://user:pass@localhost:5432/arthiq"
     s_pg = Settings(_env_file=None, database_url=pg_url, cors_allowed_origins=_VALID_CORS)
     assert s_pg.database_url == pg_url
 

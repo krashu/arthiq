@@ -1,4 +1,4 @@
-# fin-tracker frontend — Next.js 16 (App Router), Node 26 (build 26.14.0, run 26.x),
+# arthiq frontend — Next.js 16 (App Router), Node 26 (build 26.14.0, run 26.x),
 # pnpm (11.29.0, resolved from package.json's `packageManager`).
 #
 # The Node major matches the rest of the repo — .nvmrc (26.13.0),

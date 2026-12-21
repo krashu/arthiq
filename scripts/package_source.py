@@ -33,7 +33,7 @@ container's bind mount reports every file as 0777, which a Mac/Linux unzip would
 into an executable bit on everything. Git tracks no executables here.
 
 Usage:  python scripts/package_source.py
-Output: <repo>/dist/fin-tracker.zip  (dist/ is git-ignored, and inside the repo so the
+Output: <repo>/dist/arthiq.zip  (dist/ is git-ignored, and inside the repo so the
         dev container's bind mount makes it visible on the host)
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # scripts/ lives at the repo root
-TOP = "fin-tracker"  # top folder in the zip = the GitHub repo name, not the checkout dir name
+TOP = "arthiq"  # top folder in the zip = the GitHub repo name, not the checkout dir name
 OUT = ROOT / "dist" / f"{TOP}.zip"
 
 # Cert/key material that must never ride a source zip destined for a clean machine,

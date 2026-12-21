@@ -39,7 +39,7 @@ class MarketInstrument(Base):
     __tablename__ = "market_instruments"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # ISIN or EXCHANGE:SYMBOL, exactly as the rest of fin-tracker refers to it.
+    # ISIN or EXCHANGE:SYMBOL, exactly as the rest of Arthiq refers to it.
     price_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     asset_class: Mapped[str] = mapped_column(String(12), nullable=False)  # mf|equity|fx|index
     currency: Mapped[str] = mapped_column(String(3), nullable=False)

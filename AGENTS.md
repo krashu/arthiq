@@ -1,10 +1,10 @@
-# AGENTS.md — fin-tracker
+# AGENTS.md — arthiq
 
 Tracked conventions for coding agents. Precedence:
 `Explicit user prompt > nearest AGENTS.md (backend/ or frontend/) > root AGENTS.md`
 Universal safety and secrets rules in **Never** cannot be overridden.
 
-Personal finance tracker: Indian cards, bank accounts, cash, investments (MFs, US stocks).
+Personal money management platform (Arthiq): Indian cards, bank accounts, cash, investments (MFs, US stocks), and Munim (planned zero-PII AI bookkeeper).
 - `backend/` — Python 3.14 / FastAPI / SQLAlchemy 2.0 / Alembic on SQLite (`uv`).
 - `frontend/` — Next.js 16 App Router / React 19 / TypeScript / Tailwind 4 / TanStack Query v5 (`pnpm`).
 

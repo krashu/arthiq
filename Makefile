@@ -1,4 +1,4 @@
-# Fin Tracker — local dev commands.
+# Arthiq — local dev commands.
 # Stubs — filled in as milestones progress.
 
 .PHONY: dev up up-proxy backend frontend test test-fast lint typecheck migrate ca-bundle

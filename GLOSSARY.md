@@ -1,4 +1,4 @@
-# fin-tracker
+# Arthiq
 
 A household's spending (Indian cards, bank accounts, cash) and investments (Indian MFs, US stocks,
 manual holdings), rolled up in INR. Decisions live in `docs/adr/`; this file holds definitions only.

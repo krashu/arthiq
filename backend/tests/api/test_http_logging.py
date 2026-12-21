@@ -389,7 +389,7 @@ def test_configure_logging_installs_single_root_handler() -> None:
     # singleton across repeated configure_logging() calls (lifespan + per-test).
     configure_logging()
     configure_logging()
-    ours = [h for h in logging.getLogger().handlers if h.get_name() == "fin_tracker_root"]
+    ours = [h for h in logging.getLogger().handlers if h.get_name() == "arthiq_root"]
     assert len(ours) == 1
 
 

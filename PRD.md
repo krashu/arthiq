@@ -1,8 +1,8 @@
-# Finance Tracker — Product Requirements Document
+# Arthiq — Product Requirements Document
 
 ## Context
 
-A personal finance tracker for a single user (you) that consolidates spending across
+A personal money management platform for a single user (you) that consolidates spending across
 multiple credit cards, bank accounts, and cash, plus tracks investment portfolio with
 proper return calculations. Built primarily because off-the-shelf options either don't
 support Indian banks well, lack investment-side depth, or are SaaS products you don't
@@ -874,9 +874,9 @@ the category trend.) The v1.1 dashboard depends on the same underlying APIs — 
   `investment_transactions.csv`, `fx_rates.csv`. A full-table backup is a scoped feature
   with its own verification step, not a widening of this one.
 - **Local download**: a "Download backup" button on Settings produces
-  `fin-tracker-backup-YYYYMMDD-HHMMSS.zip` and streams it to the browser.
+  `arthiq-backup-YYYYMMDD-HHMMSS.zip` and streams it to the browser.
 - **Drive sync**: a "Sync to Drive now" button on the same screen uploads the same
-  zip to a `FinTracker/` folder in the user's Drive.
+  zip to an `Arthiq/` folder in the user's Drive.
   - **Auth**: Google OAuth via `google-auth-oauthlib` with scope
     `https://www.googleapis.com/auth/drive.file` (app-created-files only — the app
     cannot read the user's other Drive content). Token (with refresh token) stored
@@ -1324,7 +1324,10 @@ next milestone never ships):**
   (+ FX); the **moving portfolio-vs-benchmark line chart** + up-to-3
   overlay (needs dense per-holding historical NAV; v1 ships the scalar alpha only);
   additional currencies (GBP / EUR); **SSE push channel** for live portfolio updates
-  (replacing v1's polling — see F9).
+  (replacing v1's polling — see F9); **Munim** (planned zero-PII AI financial copilot
+  and bookkeeper — categorisation assistance, ledger Q&A, and cashflow insights operating
+  strictly over redacted/zero-PII financial aggregates without exposing PAN, account/card
+  numbers, or raw statement PII).
 - **Considered, unscheduled** — moderate adds whose backing data mostly already ships, parked
   here so the decisions aren't lost. None block v1. Most came out of the two competitive
   passes written up in
@@ -1621,7 +1624,7 @@ End-to-end test once built:
      boundary that accepts hand-authored input, and the export gives no hint UTC is required;
      an un-normalized offset was stored 5h30m wrong on SQLite, permanently and silently.
 8. **Drive sync**: Complete the one-time OAuth flow → click "Sync to Drive now" →
-   confirm the zip appears in the `FinTracker/` folder in Drive. Click sync again →
+   confirm the zip appears in the `Arthiq/` folder in Drive. Click sync again →
    confirm a new file is created and (after N+1 syncs) the oldest is pruned.
 9. **Live updates**: Open the dashboard in one browser tab. In another tab, save a
    new investment buy / update an instrument's NAV. Within ≤1 second the first tab's

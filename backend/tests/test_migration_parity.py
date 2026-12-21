@@ -875,7 +875,7 @@ def test_merchant_dictionary_matches_migration_seed() -> None:
 
 def test_alembic_env_preserves_existing_loggers_and_root_handlers() -> None:
     """Running ``alembic/env.py`` with ``alembic.ini`` must not disable pre-existing loggers
-    (e.g. ``uvicorn.access``) or strip ``fin_tracker_root`` from the root logger."""
+    (e.g. ``uvicorn.access``) or strip ``arthiq_root`` from the root logger."""
     import logging
 
     from app.core.log_config import _ROOT_HANDLER_NAME, configure_logging

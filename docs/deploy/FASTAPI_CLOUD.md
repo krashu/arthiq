@@ -1,6 +1,6 @@
 # Deploying Demo-Only Full-Stack Instance to FastAPI Cloud
 
-This guide provides instructions for deploying the **fin-tracker full-stack application (FastAPI backend + Next.js static frontend)** to **FastAPI Cloud** in a **multi-user interactive demo mode** using SQLite with WAL concurrency and ephemeral sandboxes.
+This guide provides instructions for deploying the **Arthiq full-stack application (FastAPI backend + Next.js static frontend)** to **FastAPI Cloud** in a **multi-user interactive demo mode** using SQLite with WAL concurrency and ephemeral sandboxes.
 
 ---
 
@@ -54,7 +54,7 @@ fastapi cloud env set REGISTRATION_ENABLED "false"
 fastapi cloud env set SEED_DEMO_ON_STARTUP "true"
 fastapi cloud env set APPLY_MIGRATIONS_ON_STARTUP "true"
 fastapi cloud env set RATE_LIMIT_TRUST_PROXY "true"
-fastapi cloud env set DATABASE_URL "sqlite:////tmp/fin-tracker.db"
+fastapi cloud env set DATABASE_URL "sqlite:////tmp/arthiq.db"
 
 # Secrets (encrypted in FastAPI Cloud)
 fastapi cloud env set --secret JWT_SECRET "<generate-random-64-char-string>"
@@ -71,7 +71,7 @@ fastapi cloud env set --secret JWT_SECRET "<generate-random-64-char-string>"
 | `SEED_DEMO_ON_STARTUP` | `true` | Auto-populates 90-day demo transactions and investments on boot |
 | `APPLY_MIGRATIONS_ON_STARTUP` | `true` | Automatically brings SQLite schema to `head` on boot |
 | `RATE_LIMIT_TRUST_PROXY` | `true` | Keys rate-limiter on client IP via X-Forwarded-For behind cloud ingress |
-| `DATABASE_URL` | `sqlite:////tmp/fin-tracker.db` | Database connection string. Points to `/tmp` for writable SQLite demo storage (or external PostgreSQL URL) |
+| `DATABASE_URL` | `sqlite:////tmp/arthiq.db` | Database connection string. Points to `/tmp` for writable SQLite demo storage (or external PostgreSQL URL) |
 
 ---
 
@@ -103,7 +103,7 @@ cd backend
 fastapi deploy
 ```
 
-FastAPI Cloud will package the backend and pre-built frontend bundle, build the container, provision HTTPS (`https://fin-tracker-demo.fastapicloud.dev`), and launch the application.
+FastAPI Cloud will package the backend and pre-built frontend bundle, build the container, provision HTTPS (`https://arthiq-demo.fastapicloud.dev`), and launch the application.
 
 ### 4. Register the Operator Account Immediately
 The first user can always register, whatever `REGISTRATION_ENABLED` says (ADR-0003 rule 12). Right after the first deploy, register your own account at `/register`; registration closes as soon as it exists. Until then any visitor to a guest-only deploy could claim that first account.
@@ -123,8 +123,8 @@ Generate a dedicated CI deploy token (or copy it from the FastAPI Cloud dashboar
 fastapi cloud tokens create --name "github-actions-ci"
 
 # Set GitHub Secrets with clean body input
-gh secret set FASTAPI_CLOUD_TOKEN --body "<your-deploy-token>" --repo krashu/fin-tracker
-gh secret set FASTAPI_CLOUD_APP_ID --body "8a2313e9-ac17-4761-add4-20a4b23a0655" --repo krashu/fin-tracker
+gh secret set FASTAPI_CLOUD_TOKEN --body "<your-deploy-token>" --repo krashu/arthiq
+gh secret set FASTAPI_CLOUD_APP_ID --body "71c795b0-4117-4493-99b4-f26cf056b3a7" --repo krashu/arthiq
 ```
 
 ### How the Workflow Operates
@@ -162,20 +162,20 @@ gh secret set FASTAPI_CLOUD_APP_ID --body "8a2313e9-ac17-4761-add4-20a4b23a0655"
 
 1. **Auth Config Endpoint**:
    ```bash
-   curl https://fin-tracker-demo.fastapicloud.dev/api/v1/auth/config
+   curl https://arthiq-demo.fastapicloud.dev/api/v1/auth/config
    ```
    *Expected Response (after the operator account exists):* `{"demo_login_enabled": false, "guest_sandbox_enabled": true, "registration_enabled": false}`
 
 2. **Ephemeral Guest Session Creation**:
    ```bash
-   curl -i -X POST https://fin-tracker-demo.fastapicloud.dev/api/v1/auth/demo-session \
-     -H "Origin: https://fin-tracker-demo.fastapicloud.dev"
+   curl -i -X POST https://arthiq-demo.fastapicloud.dev/api/v1/auth/demo-session \
+     -H "Origin: https://arthiq-demo.fastapicloud.dev"
    ```
    *Expected Response:* `201 Created` with `is_guest: true` and `Set-Cookie` headers for `access_token` and `refresh_token`.
 
 3. **Registration Endpoint Rejected**:
    ```bash
-   curl -X POST https://fin-tracker-demo.fastapicloud.dev/api/v1/auth/register \
+   curl -X POST https://arthiq-demo.fastapicloud.dev/api/v1/auth/register \
      -H "Content-Type: application/json" \
      -d '{"email": "test@example.com", "password": "password123"}'
    ```

@@ -5,7 +5,7 @@ row via :data:`CurrentUserId`, resolved from the request's access-token
 cookie (see :mod:`app.core.security` / :mod:`app.api.deps`).
 
 ``id`` is :class:`uuid.UUID` (v4, Python-side default). Random rather than
-sequential — fin-tracker's write volume is low enough that index-locality
+sequential — Arthiq's write volume is low enough that index-locality
 cost is negligible, and a UUID PK avoids exposing user-count via the API.
 
 ``email`` and ``password_hash`` are nullable at the column and follow a

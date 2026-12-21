@@ -1,4 +1,4 @@
-"""Turn a fin-tracker ``price_key`` into provider routing.
+"""Turn an Arthiq ``price_key`` into provider routing.
 
 Supported keys
 --------------
@@ -100,7 +100,7 @@ def resolve_price_key(price_key: str) -> ResolvedKey:
 
 
 def resolve_twelvedata_symbol(price_key: str) -> TwelveDataSymbol:
-    """Map a fin-tracker ``price_key`` to Twelve Data ``(symbol, exchange, currency)``.
+    """Map an Arthiq ``price_key`` to Twelve Data ``(symbol, exchange, currency)``.
 
     Additive helper for Twelve Data: leaves :func:`resolve_price_key` unchanged.
     Rejects ``mf``, ``fx``, ``index``, and ``YAHOO:*`` keys so ``YAHOO:*`` stays

@@ -1,16 +1,16 @@
 {
-  "name": "fin-tracker (backend + frontend)",
+  "name": "arthiq (backend + frontend)",
   "build": {
     "dockerfile": "Dockerfile",
     "context": ".."
   },
-  "workspaceFolder": "/workspaces/fintracker",
-  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/fintracker,type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/arthiq",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/arthiq,type=bind,consistency=cached",
   // Linux-built venv and node_modules live in named volumes so they never land on (or
   // read from) the Windows host's backend/.venv and frontend/node_modules.
   "mounts": [
-    "source=fintracker-backend-venv,target=/workspaces/fintracker/backend/.venv,type=volume",
-    "source=fintracker-frontend-node-modules,target=/workspaces/fintracker/frontend/node_modules,type=volume",
+    "source=arthiq-backend-venv,target=/workspaces/arthiq/backend/.venv,type=volume",
+    "source=arthiq-frontend-node-modules,target=/workspaces/arthiq/frontend/node_modules,type=volume",
     // Claude Code state (memory, sessions, settings) lives on the host, so a rebuild keeps it.
     // The host directory must exist before the container is created.
     "source=${localEnv:HOME}/.claude,target=/home/dev/.claude,type=bind"
@@ -34,7 +34,7 @@
         "esbenp.prettier-vscode"
       ],
       "settings": {
-        "python.defaultInterpreterPath": "/workspaces/fintracker/backend/.venv/bin/python"
+        "python.defaultInterpreterPath": "/workspaces/arthiq/backend/.venv/bin/python"
       }
     }
   }

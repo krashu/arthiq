@@ -1,6 +1,6 @@
 """``/api/v1/backup`` — download a spend backup zip + additively import one (PRD §F10).
 
-* ``GET /backup`` — stream ``fin-tracker-backup-YYYYMMDD-HHMMSS.zip`` (confirmed spend
+* ``GET /backup`` — stream ``arthiq-backup-YYYYMMDD-HHMMSS.zip`` (confirmed spend
   transactions + the accounts/categories they reference). Built by
   :func:`app.services.export_service.build_backup_zip`.
 * ``POST /backup/import`` — upload a backup zip; additively load it (dedup by recomputed
@@ -71,7 +71,7 @@ router = APIRouter(prefix="/backup", tags=["backup"])
 def download_backup(session: SessionDep, user_id: CurrentUserId) -> Response:
     """Stream the spend backup zip as an attachment."""
     data = build_backup_zip(session, user_id=user_id)
-    filename = f"fin-tracker-backup-{clock.utcnow():%Y%m%d-%H%M%S}.zip"
+    filename = f"arthiq-backup-{clock.utcnow():%Y%m%d-%H%M%S}.zip"
     return Response(
         content=data,
         media_type="application/zip",

@@ -1,6 +1,6 @@
-# Fin Tracker
+# Arthiq
 
-A privacy-first, self-hosted personal finance tracker for Indian banks and global investments — import statements, auto-tag transactions, manage hierarchical categories, track an INR+USD portfolio with proper XIRR, and analyze spending trends locally.
+A privacy-first, self-hosted personal money management platform for Indian banks and global investments — reconciled PDF imports, friends ledger, INR+USD XIRR, tax-lot reporting, and Munim (planned zero-PII AI bookkeeper).
 
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Status](https://img.shields.io/badge/status-under_active_development-orange)
@@ -9,10 +9,10 @@ A privacy-first, self-hosted personal finance tracker for Indian banks and globa
 ![Next.js](https://img.shields.io/badge/Next.js-16_App_Router-black)
 ![Tailwind](https://img.shields.io/badge/Tailwind_CSS-4-38bdf8)
 ![Tests](https://img.shields.io/badge/tests-pytest_%7C_vitest-success)
-[![Live Demo](https://img.shields.io/badge/demo-fastapicloud-brightgreen)](https://fin-tracker-demo.fastapicloud.dev)
+[![Live Demo](https://img.shields.io/badge/demo-fastapicloud-brightgreen)](https://arthiq-demo.fastapicloud.dev)
 
 > [!NOTE]
-> **Live Demo**: Click **Try the demo** at [fin-tracker-demo.fastapicloud.dev](https://fin-tracker-demo.fastapicloud.dev) to get your own throwaway sandbox with synthetic sample data. Guest sandboxes cannot upload files and expire after 2 hours; the showcase is rebuilt nightly.
+> **Live Demo**: Click **Try the demo** at [arthiq-demo.fastapicloud.dev](https://arthiq-demo.fastapicloud.dev) to get your own throwaway sandbox with synthetic sample data. Guest sandboxes cannot upload files and expire after 2 hours; the showcase is rebuilt nightly.
 >
 > **Privacy-First & Self-Hostable**: For personal use, run it on your own machine with SQLite/Docker — your statements, transactions, and portfolio data never leave it. See the [FastAPI Cloud Deployment Guide](docs/deploy/FASTAPI_CLOUD.md) for self-hosting a public, demo-only showcase.
 
@@ -61,7 +61,7 @@ Full scope in [PRD.md](PRD.md).
 
 ### Not built yet
 
-Statement import is PDF-only (no CSV or netbanking-XLS parser). Two statement layouts are refused rather than guessed: ICICI's netbanking "Detailed Statement" export, and SBI combined e-account files that hold savings and loan sections together. Google Drive sync and capital-loss set-off are specced in the PRD but not implemented. See [PRD.md § Roadmap](PRD.md#roadmap).
+Statement import is PDF-only (no CSV or netbanking-XLS parser). Two statement layouts are refused rather than guessed: ICICI's netbanking "Detailed Statement" export, and SBI combined e-account files that hold savings and loan sections together. Google Drive sync, capital-loss set-off, and **Munim** (the planned zero-PII AI financial copilot and bookkeeper) are specced in the PRD roadmap and not implemented yet. See [PRD.md § Roadmap](PRD.md#roadmap).
 
 ## Architecture
 
@@ -139,7 +139,7 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ```bash
 git clone <repository-url>
-cd fin-tracker
+cd arthiq
 docker compose -f docker-compose.yml up -d --build
 ```
 
@@ -253,7 +253,7 @@ Environment variables live in `.env` at the project root (copy from [.env.exampl
 | Variable                       | Default                                  | Purpose                                                                                          |
 | ------------------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `JWT_SECRET`                   | dev placeholder                          | Secret for signing JWT session tokens. **Set a real value on any self-host stack.**               |
-| `DATABASE_URL`                 | Docker: `sqlite:////data/fin-tracker.db`; from source: `./data` at repo root | Database connection string (SQLite or Postgres).        |
+| `DATABASE_URL`                 | Docker: `sqlite:////data/arthiq.db`; from source: `./data` at repo root | Database connection string (SQLite or Postgres).        |
 | `API_HOST`                     | `127.0.0.1`                              | Backend bind address (`0.0.0.0` for LAN access).                                                 |
 | `API_PORT`                     | `8000`                                   | Backend API port.                                                                                |
 | `API_RELOAD`                   | `false`                                  | Enable uvicorn hot reloading in development.                                                     |

@@ -458,7 +458,7 @@ def test_amfi_caches_the_index_within_the_ttl() -> None:
 def test_price_client_sends_the_configured_user_agent_and_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(price_user_agent="fin-tracker-test/1.0", price_fetch_timeout_secs=7.5)
+    settings = Settings(price_user_agent="arthiq-test/1.0", price_fetch_timeout_secs=7.5)
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -474,7 +474,7 @@ def test_price_client_sends_the_configured_user_agent_and_timeout(
         assert client.follow_redirects is True
         client.get("https://example.test/x")
 
-    assert seen[0].headers["User-Agent"] == "fin-tracker-test/1.0"
+    assert seen[0].headers["User-Agent"] == "arthiq-test/1.0"
 
 
 def test_http_get_sends_headers_and_passes_through_4xx_when_requested() -> None:
@@ -488,7 +488,7 @@ def test_http_get_sends_headers_and_passes_through_4xx_when_requested() -> None:
 
     client = httpx.Client(
         transport=httpx.MockTransport(handler),
-        headers={"User-Agent": "fin-tracker-test/1.0"},
+        headers={"User-Agent": "arthiq-test/1.0"},
     )
     resp = http_get(
         client,
@@ -498,7 +498,7 @@ def test_http_get_sends_headers_and_passes_through_4xx_when_requested() -> None:
     )
     assert resp.status_code == 403
     assert seen[0].headers["Authorization"] == "apikey demo-token"
-    assert seen[0].headers["User-Agent"] == "fin-tracker-test/1.0"
+    assert seen[0].headers["User-Agent"] == "arthiq-test/1.0"
 
     with pytest.raises(TransientUpstreamError):
         http_get(client, "https://example.test/503", raise_for_4xx=False)

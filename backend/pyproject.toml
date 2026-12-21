@@ -1,7 +1,7 @@
 [project]
-name = "fin-tracker-backend"
+name = "arthiq-backend"
 version = "0.0.0"
-description = "Personal finance tracker — FastAPI backend"
+description = "Arthiq — FastAPI backend for privacy-first personal money management"
 requires-python = ">=3.14,<3.15"
 # Version policy (PRD §Maintenance posture): bounded ranges — floor = current
 # (no regress), ceiling = next breaking boundary (minor for 0.x, major for >=1.x).

@@ -31,9 +31,7 @@ export function AuthShell({
         <div className="mb-6 flex items-center justify-center gap-2">
           <LogoMark />
           <span className="text-[15px] font-semibold tracking-[-0.012em] text-foreground">
-            fin
-            <span className="font-normal text-muted-foreground">·</span>
-            tracker
+            Arthiq
           </span>
         </div>
         <Card>
