@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortfolioDashboardView } from "./portfolio-dashboard-view";
 import { renderWithProviders, screen } from "@/tests/helpers/test-utils";
