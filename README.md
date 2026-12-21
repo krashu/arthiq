@@ -177,7 +177,7 @@ Full playbook, including dependency updates: [docs/LOCAL_SETUP.md](docs/LOCAL_SE
 
 ### Prerequisites
 - **Python 3.14** + **uv** ([astral.sh/uv](https://docs.astral.sh/uv/))
-- **Node 26** (pinned in [`.nvmrc`](.nvmrc)) + **pnpm 11** (`npm install -g pnpm@11.29.0`)
+- **Node 26** (pinned in [`.nvmrc`](.nvmrc)) + **pnpm 11** (`npm install -g pnpm@11.29.1`)
 - *(Optional)* **make**
 
 ### 1. Backend Setup

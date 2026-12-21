@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 import { SelectionBar } from "./selection-bar";
 import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";

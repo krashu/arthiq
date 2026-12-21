@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
 import { HoldingsTable } from "./holdings-table";
 import { renderWithProviders, screen } from "@/tests/helpers/test-utils";

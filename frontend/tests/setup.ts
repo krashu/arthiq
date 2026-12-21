@@ -5,7 +5,7 @@ import { server } from "./mocks/server";
 
 // Start mock service worker before all tests
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" });
+  server.listen({ onUnhandledFrame: "error" });
 });
 
 import { setAuthFailureHandler } from "@/lib/api/client";

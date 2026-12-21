@@ -13,6 +13,15 @@ export default defineConfig({
     maxWorkers: 2,
     pool: "vmThreads",
     environment: "happy-dom",
+    environmentOptions: {
+      happyDOM: {
+        settings: {
+          fetch: {
+            disableSameOriginPolicy: true,
+          },
+        },
+      },
+    },
     setupFiles: ["./tests/vm-polyfills.ts", "./tests/setup.ts"],
     include: ["{app,components,lib,tests,src}/**/*.test.{ts,tsx}"],
     exclude: ["**/node_modules/**", "**/.next/**"],

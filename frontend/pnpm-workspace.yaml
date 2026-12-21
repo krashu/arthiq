@@ -2,3 +2,7 @@ allowBuilds:
   msw: true
   sharp: true
   unrs-resolver: true
+minimumReleaseAge: 4320
+overrides:
+  browserslist@<5: ">=4.29.6"
+  undici@<9: ">=8.12.2"
