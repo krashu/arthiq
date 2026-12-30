@@ -56,7 +56,7 @@ WORKDIR /app
 
 # ---- deps: full install, cached until the lockfile changes ---------------------
 FROM base AS deps
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # --ignore-scripts: skip dependency build scripts (sharp, unrs-resolver). pnpm 11
 # treats *unapproved* ignored builds as a hard error non-interactively; opting out
 # both silences that and matches the host. Next ships prebuilt platform binaries as
