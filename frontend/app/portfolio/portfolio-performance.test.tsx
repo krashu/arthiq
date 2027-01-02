@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it } from "vitest";
 import { PortfolioPerformance } from "./portfolio-performance";
 import type { PortfolioPerformanceResponse } from "@/lib/api/client";

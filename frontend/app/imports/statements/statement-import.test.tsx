@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 import { StatementImport } from "./statement-import";
 import { AuthProvider } from "@/components/auth/auth-provider";

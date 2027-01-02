@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 import { CsvSummary, CsvUploadForm } from "./csv-upload-form";
 import { renderWithProviders, screen } from "@/tests/helpers/test-utils";

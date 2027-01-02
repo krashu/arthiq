@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RefreshPricesButton, WAIT_FOR_RUN_MS } from "./refresh-prices-button";
 import type { PriceStatus } from "@/lib/api/client";

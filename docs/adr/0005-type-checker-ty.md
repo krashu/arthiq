@@ -1,7 +1,7 @@
 # ADR-0005: `ty` is the only backend type-check gate, over `app/`
 
 **Status**: Accepted
-**Date**: 2026-07-29 (decided) · **Revised**: 2026-11-15
+**Date**: 2026-07-29 (decided) · **Revised**: 2026-12-21
 **Scope**: PRD §Production-grade essentials, §Maintenance posture · `backend/pyproject.toml`
 (`[tool.ty.environment]`, `[tool.ruff.lint]`, `requires-python`), `.pre-commit-config.yaml`, `Makefile`
 (`typecheck`), `.github/workflows/test-backend.yml`
@@ -32,7 +32,7 @@ setting for.
    in pre-commit
 6. **Annotation completeness is ruff `ANN`**, with `ANN401` ignored and `tests/**` exempt. —
    *Enforced by*: tooling (ruff) · *Locked by*: ruff in pre-commit and CI
-7. **`ty` is pinned `>=<locked version>,<0.1`.** Every upgrade raises the floor to the newly locked
+7. **`ty` is pinned `>=<locked version>,<next major>` (currently `<2`).** Every upgrade raises the floor to the newly locked
    version in the same commit, and upgrades are deliberate (`uv lock --upgrade`) behind the 3-day
    `exclude-newer` cooldown. — *Enforced by*: tooling (lockfile) · *Locked by*: none (review)
 8. **Treat a diagnostic as a possible real bug before suppressing it.** — *Enforced by*: review ·
@@ -89,3 +89,5 @@ on 3.13.
   ungated until `ty` reaches 0.1.
 - 2026-11-15 — Rule 5's enforcement corrected on landing: `PGH003` flags only the bare form, so a
   pre-commit pygrep hook bans the coded form in `app/`.
+- 2026-12-21 — `ty` reached 1.x GA (`1.5.0`): rule 7 ceiling shifted from `<0.1` to `<2` (next major)
+  per §Maintenance posture; gating `tests/` remains deferred to a dedicated follow-up.

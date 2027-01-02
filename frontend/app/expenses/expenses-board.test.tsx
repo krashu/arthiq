@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExpensesBoard } from "./expenses-board";
 import { renderWithProviders, screen, waitFor, within } from "@/tests/helpers/test-utils";

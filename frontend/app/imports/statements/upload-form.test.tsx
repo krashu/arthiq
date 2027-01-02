@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw/http";
 import { describe, expect, it, vi } from "vitest";
 import { UploadForm, UploadResult } from "./upload-form";
 import { buildAccount, buildImportSummary } from "@/tests/helpers/factories";
