@@ -210,13 +210,14 @@ export function CashflowWaterfallCard({
   const isDesktop = useIsDesktop();
   const yearsQuery = useAvailableYears();
 
-  const [internalYear, setInternalYear] = useState<number>(() => currentYear());
+  const [internalYear, setInternalYear] = useState<number | null>(null);
   const [internalYearType, setInternalYearType] = useState<YearType>("calendar");
 
   const effectiveYearType = yearType ?? internalYearType;
   const setEffectiveYearType = onYearTypeChange ?? setInternalYearType;
 
-  const effectiveYear = year ?? internalYear ?? currentYear();
+  const effectiveYear =
+    year ?? internalYear ?? yearsQuery.years[0] ?? currentYear();
   const setEffectiveYear = onYearChange ?? setInternalYear;
 
   const waterfallQuery = useQuery({

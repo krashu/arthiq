@@ -6,6 +6,7 @@ import { mockCategories, mockTransactions } from "@/tests/mocks/handlers";
 import { server } from "@/tests/mocks/server";
 import { buildTransaction } from "@/tests/helpers/factories";
 import type { HoldingRead, PortfolioSummaryResponse } from "@/lib/api/client";
+import { currentYear } from "@/lib/period";
 
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
@@ -1033,6 +1034,11 @@ describe("Overview Phase 5 regression suite: loaded, FTUE empty, partial-error, 
   });
 
   it("isolates AccountsCard year picker from month cashflow, net worth, and Tier 3 waterfall year", async () => {
+    const thisYear = currentYear();
+    const prevYear = thisYear - 1;
+    const thisYearStr = String(thisYear);
+    const prevYearStr = String(prevYear);
+
     const overviewYears: string[] = [];
     const waterfallYears: string[] = [];
     let periodTotalsCalls = 0;
@@ -1041,20 +1047,20 @@ describe("Overview Phase 5 regression suite: loaded, FTUE empty, partial-error, 
 
     server.use(
       http.get("*/api/v1/dashboards/available-years", () =>
-        HttpResponse.json({ years: [2026, 2025] }),
+        HttpResponse.json({ years: [thisYear, prevYear] }),
       ),
       http.get("*/api/v1/dashboards/overview", ({ request }) => {
-        const yr = new URL(request.url).searchParams.get("year") ?? "2026";
+        const yr = new URL(request.url).searchParams.get("year") ?? thisYearStr;
         overviewYears.push(yr);
         return HttpResponse.json(
-          makeOverview(yr, yr === "2025" ? -950000 : -1500000),
+          makeOverview(yr, yr === prevYearStr ? -950000 : -1500000),
         );
       }),
       http.get("*/api/v1/dashboards/period-totals", () => {
         periodTotalsCalls += 1;
         return HttpResponse.json({
-          start: "2026-12-01",
-          end: "2026-12-31",
+          start: `${thisYearStr}-12-01`,
+          end: `${thisYearStr}-12-31`,
           income_paise: 100000,
           expense_paise: -50000,
           net_paise: 50000,
@@ -1063,27 +1069,27 @@ describe("Overview Phase 5 regression suite: loaded, FTUE empty, partial-error, 
         });
       }),
       http.get("*/api/v1/dashboards/cashflow-waterfall", ({ request }) => {
-        const yr = new URL(request.url).searchParams.get("year") ?? "2026";
+        const yr = new URL(request.url).searchParams.get("year") ?? thisYearStr;
         waterfallYears.push(yr);
         return HttpResponse.json({
           year: Number(yr),
           year_type: "calendar",
           start_date: `${yr}-01-01`,
           end_date: `${yr}-12-31`,
-          gross_income_paise: yr === "2025" ? 8000000 : 10000000,
+          gross_income_paise: yr === prevYearStr ? 8000000 : 10000000,
           excluded_income_paise: 0,
           total_living_expenses_paise: -4000000,
           excluded_spend_paise: 0,
           expense_categories: [],
           peer_net_paise: 0,
           investment_transfers_paise: 0,
-          net_liquid_surplus_paise: yr === "2025" ? 4000000 : 6000000,
+          net_liquid_surplus_paise: yr === prevYearStr ? 4000000 : 6000000,
           steps: [
             {
               step_index: 1,
               label: "Gross Income",
-              amount_paise: yr === "2025" ? 8000000 : 10000000,
-              cumulative_paise: yr === "2025" ? 8000000 : 10000000,
+              amount_paise: yr === prevYearStr ? 8000000 : 10000000,
+              cumulative_paise: yr === prevYearStr ? 8000000 : 10000000,
               kind: "income",
               display_color: "#10b981",
             },
@@ -1110,15 +1116,15 @@ describe("Overview Phase 5 regression suite: loaded, FTUE empty, partial-error, 
     const initialNwSummaryCalls = netWorthSummaryCalls;
     const initialNwTimelineCalls = netWorthTimelineCalls;
 
-    // 1. Change AccountsCard CC Spend year to 2025
+    // 1. Change AccountsCard CC Spend year to previous year
     const accountsPicker = screen.getByRole("group", {
       name: "Credit card spend year",
     });
-    await user.click(within(accountsPicker).getByRole("button", { name: "2026" }));
-    await user.click(await screen.findByRole("menuitem", { name: "2025" }));
+    await user.click(within(accountsPicker).getByRole("button", { name: thisYearStr }));
+    await user.click(await screen.findByRole("menuitem", { name: prevYearStr }));
 
     expect(await screen.findByText("₹9,500.00")).toBeInTheDocument();
-    expect(overviewYears).toEqual(["2026", "2025"]);
+    expect(overviewYears).toEqual([thisYearStr, prevYearStr]);
     // Bank balance, current-month period-totals, and Net Worth remain untouched
     const accountsRegion = screen.getByRole("region", { name: "Accounts" });
     expect(within(accountsRegion).getByText("₹2,00,000.00")).toBeInTheDocument();
@@ -1126,20 +1132,20 @@ describe("Overview Phase 5 regression suite: loaded, FTUE empty, partial-error, 
     expect(netWorthSummaryCalls).toBe(initialNwSummaryCalls);
     expect(netWorthTimelineCalls).toBe(initialNwTimelineCalls);
 
-    // 2. Switch Tier 3 to Cashflow Waterfall — it stays isolated at 2026 initially
+    // 2. Switch Tier 3 to Cashflow Waterfall — it stays isolated at thisYear initially
     await user.click(screen.getByRole("tab", { name: /Cashflow Waterfall/i }));
     expect(await screen.findByText("₹1,00,000.00")).toBeInTheDocument();
-    expect(waterfallYears).toContain("2026");
+    expect(waterfallYears).toContain(thisYearStr);
 
-    // 3. Change Waterfall year picker to 2025 — updates waterfall without refetching overview
+    // 3. Change Waterfall year picker to prevYear — updates waterfall without refetching overview
     const waterfallPicker = screen.getByRole("group", {
       name: "Cashflow waterfall year",
     });
-    await user.click(within(waterfallPicker).getByRole("button", { name: "2026" }));
-    await user.click(await screen.findByRole("menuitem", { name: "2025" }));
+    await user.click(within(waterfallPicker).getByRole("button", { name: thisYearStr }));
+    await user.click(await screen.findByRole("menuitem", { name: prevYearStr }));
 
     expect(await screen.findByText("₹80,000.00")).toBeInTheDocument();
-    expect(waterfallYears).toEqual(["2026", "2025"]);
-    expect(overviewYears).toEqual(["2026", "2025"]);
+    expect(waterfallYears).toEqual([thisYearStr, prevYearStr]);
+    expect(overviewYears).toEqual([thisYearStr, prevYearStr]);
   });
 });

@@ -180,9 +180,10 @@ describe("NetWorthCard & CashflowWaterfallCard (frontend/components/dashboard)",
     expect(fyBtn).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: /Calendar \(CY\)/i })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "2026" })).toBeInTheDocument();
     await userEvent.click(fyBtn);
     expect(fyBtn).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "FY 2026-27" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "FY 2026-27" })).toBeInTheDocument();
   });
 
   it("renders deficit waterfall with negative surplus correctly without clamping", async () => {
